@@ -65,7 +65,7 @@ public class GlueTests {
    static void version() throws Exception {
       JsonObject mod = JsonParser.parseString(Files.readString(src().resolve("fabric.mod.json"))).getAsJsonObject();
       check("version: fabric.mod.json and the version the link reports agree", mod.get("version").getAsString(), ModVersion.VERSION);
-      check("version: 1.16.2", ModVersion.VERSION, "1.16.2");
+      check("version: 1.16.3", ModVersion.VERSION, "1.16.3");
    }
 
    // ---------------------------------------------------------------- Status

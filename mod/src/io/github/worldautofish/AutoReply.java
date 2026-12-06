@@ -59,12 +59,16 @@ final class AutoReply {
 
    private static final String NAME = "([A-Za-z0-9_]{3,16})";
    private static final String RANKS = "(?:\\[[^\\]]{0,24}\\]\\s*|\\([^)]{0,24}\\)\\s*)*";
-   private static final String ARROW = "(?:->|-->|→|➜|➝|»|>>|⇒)";
-   /** Up to three rank words without brackets before the name, as Pink Prison's "[MSG] SAKURA Name → You » hi". */
-   private static final String PLAIN_RANKS = "(?:[^\\s\\[\\]()]{1,24}\\s+){0,3}?";
-   /** "[Name -> me] hi", "[VIP] Name -> You: hi", "Name ➜ me » hi", "[MSG] SAKURA Name → You » hi" and the like. */
+   /** Any arrow between sender and "you": ->, →, ➜, », or one to three other symbols (a server font's own arrow glyph). */
+   private static final String ARROW = "(?:-{1,2}>|[^\\w\\s:\\[\\]()]{1,3})";
+   /**
+    * "[Name -> me] hi", "[VIP] Name -> You: hi", "Name ➜ me » hi", "[MSG] SAKURA Name → You » hi" and the like:
+    * anything (ranks, tags, glyphs, but no colon) before the name, an arrow, "me" or "you", then a
+    * separator (], :, », >) before the text, which tells it from public chat such as "Name » you there?".
+    */
    private static final Pattern ARROW_PM = Pattern.compile(
-      "^\\[?\\s*" + RANKS + PLAIN_RANKS + NAME + "\\s*" + ARROW + "\\s*(?:me|you)\\b\\s*\\]?\\s*[:»>]?\\s*(.*)$", Pattern.CASE_INSENSITIVE);
+      "^[^:]{0,48}?(?<![A-Za-z0-9_])" + NAME + "\\s*" + ARROW + "\\s*(?:me|you)(?![A-Za-z0-9_])\\s*(?:\\]\\s*[:»>›|]?|[:»>›|])\\s*(.*)$",
+      Pattern.CASE_INSENSITIVE);
    /** Vanilla: "Name whispers to you: hi". */
    private static final Pattern WHISPER = Pattern.compile("^" + RANKS + NAME + " whispers to you: (.*)$", Pattern.CASE_INSENSITIVE);
    /** "From Name: hi", "[MSG] From [VIP] Name: hi". */
@@ -89,6 +93,27 @@ final class AutoReply {
          }
       } catch (IOException | RuntimeException e) {
          enabled = true;
+      }
+   }
+
+   /**
+    * Keeps the last 40 private-looking lines that got no reply, with the code of every unusual
+    * character, in config/world-autofish-chat-debug.txt (on this computer only).
+    */
+   static synchronized void logUnanswered(Path configDir, String line, String sender, boolean whisper, String why) {
+      try {
+         Path f = configDir.resolve("world-autofish-chat-debug.txt");
+         List<String> lines = Files.isRegularFile(f) ? new java.util.ArrayList<>(Files.readAllLines(f, StandardCharsets.UTF_8)) : new java.util.ArrayList<>();
+         StringBuilder codes = new StringBuilder();
+         line.codePoints().filter(c -> c > 126 || c < 32).distinct().limit(24).forEach(c -> codes.append(String.format(" U+%04X", c)));
+         lines.add(java.time.LocalDateTime.now().withNano(0) + " | " + why + " | sender=" + sender + " whisper=" + whisper + " | " + line
+            + (codes.length() > 0 ? " | chars:" + codes : ""));
+         while (lines.size() > 40) {
+            lines.remove(0);
+         }
+         Files.write(f, lines, StandardCharsets.UTF_8);
+      } catch (IOException | RuntimeException e) {
+         // Only a debugging aid.
       }
    }
 
@@ -121,18 +146,20 @@ final class AutoReply {
       if (line == null || me == null || me.isBlank()) {
          return null;
       }
-      String text = line.strip();
+      String text = clean(line);
       if (sender != null && whisper) {
          return sender.equalsIgnoreCase(me) || isOwnReply(text) ? null : new Incoming(Kind.PRIVATE, sender);
       }
-      if (sender == null) {
-         for (Pattern p : new Pattern[]{ARROW_PM, WHISPER, FROM_PM}) {
-            Matcher m = p.matcher(text);
-            if (m.matches()) {
-               String from = m.group(1);
-               return from.equalsIgnoreCase(me) || isOwnReply(m.group(2)) ? null : new Incoming(Kind.PRIVATE, from);
-            }
+      // A private message by the look of the line, however the server sent it (plain text, or as a
+      // player's chat message with a chat type of its own).
+      for (Pattern p : new Pattern[]{ARROW_PM, WHISPER, FROM_PM}) {
+         Matcher m = p.matcher(text);
+         if (m.matches()) {
+            String from = m.group(1);
+            return from.equalsIgnoreCase(me) || isOwnReply(m.group(2)) ? null : new Incoming(Kind.PRIVATE, from);
          }
+      }
+      if (sender == null) {
          Matcher m = PUBLIC.matcher(text);
          if (!m.matches()) {
             return null;
@@ -144,6 +171,34 @@ final class AutoReply {
          return null;
       }
       return new Incoming(Kind.MENTION, sender);
+   }
+
+   /**
+    * The line as plain text: a server font's own glyphs (private-use characters, used for ranks,
+    * tags and arrows) become one symbol, invisible formatting characters go, spaces are tidied.
+    */
+   static String clean(String line) {
+      StringBuilder b = new StringBuilder(line.length());
+      line.codePoints().forEach(c -> {
+         int type = Character.getType(c);
+         if (type == Character.PRIVATE_USE || type == Character.UNASSIGNED && c > 0xFFFF) {
+            b.append('¤');
+         } else if (type == Character.FORMAT || type == Character.CONTROL) {
+            b.append(' ');
+         } else if (Character.isSpaceChar(c)) {
+            b.append(' ');
+         } else {
+            b.appendCodePoint(c);
+         }
+      });
+      return b.toString().replaceAll(" {2,}", " ").strip();
+   }
+
+   /** Whether a line looks like a private message to someone (for the debug log of lines that were not answered). */
+   static boolean looksPrivate(String line) {
+      String t = clean(line).toLowerCase(Locale.ROOT);
+      return t.contains("msg") || t.contains("whisper") || t.contains("-> me") || t.contains(" you ") || t.contains(" you:") || t.contains(" you»")
+         || t.contains("from ");
    }
 
    /** The name as a whole word, any letter case ("hey Sunny!" yes, "Sunnyside" no). */

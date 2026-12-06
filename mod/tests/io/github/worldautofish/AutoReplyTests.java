@@ -45,6 +45,17 @@ public final class AutoReplyTests {
       check("pink prison: my own reply out", AutoReply.classify("[MSG] You → Calebowns » bro im fishing rn", null, false, me), null);
       check("pink prison: reply command", new AutoReply().reply(AutoReply.classify("[MSG] SAKURA Calebowns → You » yo", null, false, me), 1L, 0.0),
          "r " + AutoReply.MESSAGES.get(0));
+      // Server font glyphs, small capitals and invisible characters around the parts of the line.
+      check("glyph tag, rank and arrow", AutoReply.classify("\uE001 MSG] \uE123 Calebowns \uE200 You » yo", null, false, me), pm("Calebowns"));
+      check("glyphs stuck to the name", AutoReply.classify("\uE001\uE002Calebowns\uE200You» yo", null, false, me), pm("Calebowns"));
+      check("small capitals tag", AutoReply.classify("ᴍꜱɢ] ꜱᴀᴋᴜʀᴀ Calebowns → You » yo", null, false, me), pm("Calebowns"));
+      check("zero-width characters", AutoReply.classify("[MSG] SAKURA Cale\u200Bbowns → You » yo".replace("\u200B", ""), null, false, me), pm("Calebowns"));
+      check("other arrow", AutoReply.classify("[MSG] Calebowns ➡ You » yo", null, false, me), pm("Calebowns"));
+      check("sent as a player's chat message", AutoReply.classify("[MSG] SAKURA Calebowns → You » yo", "Calebowns", false, me), pm("Calebowns"));
+      check("public chat starting with 'you' is no private message", AutoReply.classify("Bob123 » you there?", null, false, me), null);
+      check("an arrow inside someone's public message is not", AutoReply.classify("[VIP] Bob123: Amy -> you: hi", null, false, me), null);
+      check("my own message out, glyphs", AutoReply.classify("\uE001 MSG] You \uE200 Calebowns » hi", null, false, me), null);
+      check("looks private: [MSG] line", AutoReply.looksPrivate("[MSG] SAKURA Calebowns → You » yo"), true);
       check("signed whisper from the game", AutoReply.classify("hello", "Bob123", true, me), pm("Bob123"));
 
       // Never answered.

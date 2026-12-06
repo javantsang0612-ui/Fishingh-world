@@ -3965,20 +3965,31 @@ public final class AutoFishClient implements ClientModInitializer {
 
    private final AutoReply autoReply = new AutoReply();
    private String pendingReply;
+   private String pendingReplyTo;
    private long pendingReplyAt;
+
+   /** Autofishing or mining, on a break, or about to start again by itself: auto-replies are on. */
+   private boolean autoReplyActive() {
+      return this.phase != AutoFishClient.Phase.OFF || this.breakUntil != 0L || this.retryAt != 0L;
+   }
 
    /** While autofishing or mining: answer a private message, or a public line with the player's name. */
    private void autoReplyTo(String line, String sender, boolean whisper) {
       Minecraft mc = Minecraft.getInstance();
-      if (!AutoReply.enabled() || this.pendingReply != null || this.phase == AutoFishClient.Phase.OFF || !hasWorld(mc) || mc.player == null) {
+      if (!AutoReply.enabled() || !this.autoReplyActive() || !hasWorld(mc) || mc.player == null) {
          return;
       }
       AutoReply.Incoming in = AutoReply.classify(line, sender, whisper, mc.player.getGameProfile().name());
-      String command = this.autoReply.reply(in, System.currentTimeMillis(), Math.random());
+      String command = this.pendingReply != null ? null : this.autoReply.reply(in, System.currentTimeMillis(), Math.random());
       if (command != null) {
          this.pendingReply = command;
-         // Four to eight seconds later.
-         this.pendingReplyAt = System.currentTimeMillis() + 4000L + (long)(Math.random() * 4000.0);
+         this.pendingReplyTo = in.sender();
+         // 1.5 to 3.5 seconds later.
+         this.pendingReplyAt = System.currentTimeMillis() + 1500L + (long)(Math.random() * 2000.0);
+      } else if (AutoReply.looksPrivate(line)) {
+         // Not answered: keep the line (and why), so a format the reader does not know can be fixed.
+         AutoReply.logUnanswered(FabricLoader.getInstance().getConfigDir(), line, sender, whisper,
+            in == null ? "not read as a message to you" : this.pendingReply != null ? "another reply was waiting" : "limit: one reply per person a minute, six a minute");
       }
    }
 
@@ -3988,9 +3999,10 @@ public final class AutoFishClient implements ClientModInitializer {
       }
       String command = this.pendingReply;
       this.pendingReply = null;
-      if (this.phase != AutoFishClient.Phase.OFF && hasWorld(mc) && mc.player != null) {
+      if (this.autoReplyActive() && hasWorld(mc) && mc.player != null) {
          mc.player.connection.sendCommand(command);
          ControlPanel.log("mod", "Auto-reply: /" + command);
+         message(mc, "Auto-replied to " + this.pendingReplyTo + ".");
       }
    }
 
