@@ -1,16 +1,9 @@
 package io.github.worldautofish;
 
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Set;
-import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.tags.ItemTags;
-import net.minecraft.util.Mth;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ClipContext;
@@ -23,11 +16,14 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.HitResult.Type;
 import net.minecraft.world.phys.shapes.CollisionContext;
 
+/**
+ * Block rules and line-of-sight checks for the F7 miner (see {@link CoalMiner}, which picks the
+ * targets). Works on {@link MineWorld} and {@link MineBody}, so the same code runs in the game and
+ * in the offline mine simulator.
+ */
 final class CoalMinePlanner {
-   private static final int SCAN_RADIUS = 12;
-   private static final int SCAN_HEIGHT = 6;
-   private static final int MAX_ROUTE_ATTEMPTS = 12;
-   private static final Direction[] FACES = Direction.values();
+   /** Inset of the face points looked at when the middle of a block is hidden (as 1.14.3). */
+   private static final double FACE_INSET = 0.47;
 
    private CoalMinePlanner() {
    }
@@ -49,129 +45,14 @@ final class CoalMinePlanner {
       return isCoal(state) || isFiller(state);
    }
 
-   static Target find(ClientLevel level, LocalPlayer player, Set<BlockPos> skipped) {
-      List<BlockPos> coal = new ArrayList<>();
-      List<BlockPos> exposedCoal = new ArrayList<>();
-      List<BlockPos> filler = new ArrayList<>();
-      BlockPos origin = player.blockPosition();
-      for (BlockPos pos : BlockPos.betweenClosed(
-         origin.offset(-SCAN_RADIUS, -SCAN_HEIGHT, -SCAN_RADIUS), origin.offset(SCAN_RADIUS, SCAN_HEIGHT, SCAN_RADIUS))) {
-         if (!level.hasChunk(pos.getX() >> 4, pos.getZ() >> 4) || skipped.contains(pos)) {
-            continue;
-         }
-         BlockState state = level.getBlockState(pos);
-         if (isCoal(state)) {
-            BlockPos ore = pos.immutable();
-            coal.add(ore);
-            if (hasExposedFace(level, pos)) {
-               exposedCoal.add(ore);
-            }
-         } else if (isFiller(state) && hasExposedFace(level, pos)) {
-            filler.add(pos.immutable());
-         }
-      }
-
-      Vec3 eye = player.getEyePosition();
-      Comparator<BlockPos> nearest = Comparator.comparingDouble(pos -> eye.distanceToSqr(Vec3.atCenterOf(pos)));
-      exposedCoal.sort(nearest);
-      Target target = findReachable(level, player, eye, exposedCoal);
-      if (target != null) {
-         return target;
-      }
-
-      coal.sort(nearest);
-      Set<BlockPos> blockers = new LinkedHashSet<>();
-      CollisionContext collision = CollisionContext.of(player);
-      for (BlockPos ore : coal) {
-         BlockPos blocker = firstFillerToward(level, eye, ore, collision);
-         if (blocker != null && !skipped.contains(blocker)) {
-            blockers.add(blocker);
-         }
-      }
-      target = findReachable(level, player, eye, blockers);
-      if (target != null) {
-         return target;
-      }
-
-      filler.sort(nearest);
-      return findReachable(level, player, eye, filler);
-   }
-
+   /** The first block a straight look from {@code eye} at {@code ore} hits, if it is stone or cobblestone (what to dig toward buried coal). */
    static BlockPos firstFillerToward(BlockGetter level, Vec3 eye, BlockPos ore, CollisionContext collision) {
       BlockHitResult hit = level.clip(new ClipContext(eye, Vec3.atCenterOf(ore), Block.COLLIDER, Fluid.NONE, collision));
       BlockPos pos = hit.getBlockPos();
       return hit.getType() == Type.BLOCK && isFiller(level.getBlockState(pos)) ? pos.immutable() : null;
    }
 
-   private static Target findReachable(ClientLevel level, LocalPlayer player, Vec3 eye, Iterable<BlockPos> candidates) {
-      List<BlockPos> routeCandidates = new ArrayList<>();
-      Vec3 feet = player.position();
-      double halfWidth = player.getBbWidth() / 2.0F;
-      double reachToCenter = player.blockInteractionRange() + 1.0;
-      for (BlockPos pos : candidates) {
-         boolean tryRoute = player.onGround() && routeCandidates.size() < MAX_ROUTE_ATTEMPTS;
-         if (!tryRoute && eye.distanceToSqr(Vec3.atCenterOf(pos)) > reachToCenter * reachToCenter) {
-            continue;
-         }
-         BlockHitResult hit = visibleHit(level, player, eye, pos);
-         if (hit != null && withinReach(player, eye, hit, 0.0) && !supportsPlayer(feet, halfWidth, pos)) {
-            return new Target(pos, List.of());
-         }
-         if (tryRoute && hit != null) {
-            routeCandidates.add(pos);
-         }
-      }
-
-      for (BlockPos pos : routeCandidates) {
-         List<Vec3> path = approach(level, player, pos);
-         if (!path.isEmpty()) {
-            return new Target(pos, path);
-         }
-      }
-      return null;
-   }
-
-   static List<Vec3> approach(ClientLevel var0, LocalPlayer var1, BlockPos var2) {
-      WalkPath.Ground var3 = WalkPath.ground(var0, var1);
-      ArrayList<Vec3> var4 = new ArrayList<>();
-      int var5 = Mth.ceil(Math.min(var1.blockInteractionRange(), 6.0));
-
-      for (int var6 = -var5; var6 <= var5; var6++) {
-         for (int var7 = -var5; var7 <= var5; var7++) {
-            int var8 = var2.getX() + var7;
-            int var9 = var2.getZ() + var6;
-
-            for (int var10 = var2.getY() - 3; var10 <= var2.getY() + 1; var10++) {
-               double var11 = var3.surface(var8, var10, var9);
-               if (Double.isFinite(var11)) {
-                  Vec3 var13 = new Vec3(var8 + 0.5, var11, var9 + 0.5);
-                  if (var3.clear(var13.x, var13.y, var13.z) && !supportsPlayer(var13, var1.getBbWidth() / 2.0F, var2)) {
-                     Vec3 var14 = var13.add(0.0, var1.getEyeHeight(), 0.0);
-                     if (!(var14.distanceToSqr(Vec3.atCenterOf(var2)) > Math.pow(var1.blockInteractionRange() + 0.5, 2.0))) {
-                        BlockHitResult var15 = visibleHit(var0, var1, var14, var2);
-                        if (var15 != null && withinReach(var1, var14, var15, 0.35)) {
-                           var4.add(var13);
-                        }
-                     }
-                  }
-               }
-            }
-         }
-      }
-
-      var4.sort(Comparator.comparingDouble(var1.position()::distanceToSqr));
-
-      for (int var16 = 0; var16 < Math.min(var4.size(), 6); var16++) {
-         Vec3 var17 = (Vec3)var4.get(var16);
-         List<Vec3> var18 = WalkPath.find(var3, var1.position(), var17);
-         if (!var18.isEmpty() && var18.getLast().distanceToSqr(var17) <= 0.16) {
-            return var18;
-         }
-      }
-
-      return List.of();
-   }
-
+   /** Whether a player with feet at {@code feet} (half width {@code halfWidth}) stands on {@code block}. */
    static boolean supportsPlayer(Vec3 var0, double var1, BlockPos var3) {
       double var4 = var0.y - var3.getY() - 1.0;
       return var4 >= -0.28
@@ -182,51 +63,69 @@ final class CoalMinePlanner {
          && var0.z - var1 < var3.getZ() + 1;
    }
 
-   static BlockHitResult visibleHit(ClientLevel var0, LocalPlayer var1, Vec3 var2, BlockPos var3) {
-      Vec3 var4 = Vec3.atCenterOf(var3);
-      BlockHitResult var5 = rayHits(var0, var1, var2, var4, var3);
-      if (var5 != null) {
-         return var5;
-      } else {
-         for (Direction var9 : FACES) {
-            Vec3 var10 = var4.add(var9.getStepX() * 0.47, var9.getStepY() * 0.47, var9.getStepZ() * 0.47);
-            BlockHitResult var11 = rayHits(var0, var1, var2, var10, var3);
-            if (var11 != null) {
-               return var11;
-            }
-         }
-
-         return null;
+   /**
+    * Where a look from {@code eye} first meets {@code block}, when nothing is in front of it: the
+    * middle of the block, else the middle of one of the faces turned toward the eye. Null when it
+    * is hidden. (The 1.14.3 miner also tried the three faces turned away, which a straight look
+    * can only reach through one of the others.)
+    */
+   static BlockHitResult visibleHit(MineWorld world, MineBody body, Vec3 eye, BlockPos block) {
+      Vec3 center = Vec3.atCenterOf(block);
+      BlockHitResult hit = rayHits(world, body, eye, center, block);
+      if (hit != null) {
+         return hit;
       }
+      for (Direction face : FACES) {
+         double toward = (eye.x - center.x) * face.getStepX() + (eye.y - center.y) * face.getStepY() + (eye.z - center.z) * face.getStepZ();
+         if (toward <= 0.5) {
+            continue;
+         }
+         Vec3 point = center.add(face.getStepX() * FACE_INSET, face.getStepY() * FACE_INSET, face.getStepZ() * FACE_INSET);
+         hit = rayHits(world, body, eye, point, block);
+         if (hit != null) {
+            return hit;
+         }
+      }
+      return null;
    }
 
-   static BlockHitResult aimedHit(ClientLevel var0, LocalPlayer var1, BlockPos var2) {
-      Vec3 var3 = var1.getEyePosition();
-      Vec3 var4 = var3.add(var1.getViewVector(1.0F).scale(var1.blockInteractionRange()));
-      return rayHits(var0, var1, var3, var4, var2);
+   private static final Direction[] FACES = Direction.values();
+
+   /** What the crosshair is on, within reach (null for nothing). */
+   static BlockHitResult crosshair(MineWorld world, MineBody body) {
+      Vec3 eye = body.eyePosition();
+      Vec3 end = eye.add(body.viewVector().scale(body.reach()));
+      BlockHitResult hit = world.blocks().clip(new ClipContext(eye, end, Block.COLLIDER, Fluid.NONE, body.collision()));
+      return hit.getType() == Type.BLOCK ? hit : null;
    }
 
-   static boolean withinReach(LocalPlayer var0, Vec3 var1, BlockHitResult var2, double var3) {
-      double var5 = Math.max(0.0, var0.blockInteractionRange() - var3);
+   static BlockHitResult aimedHit(MineWorld world, MineBody body, BlockPos block) {
+      BlockHitResult hit = crosshair(world, body);
+      return hit != null && hit.getBlockPos().equals(block) ? hit : null;
+   }
+
+   static boolean withinReach(MineBody var0, Vec3 var1, BlockHitResult var2, double var3) {
+      double var5 = Math.max(0.0, var0.reach() - var3);
       return var1.distanceToSqr(var2.getLocation()) <= var5 * var5;
    }
 
-   private static BlockHitResult rayHits(ClientLevel var0, LocalPlayer var1, Vec3 var2, Vec3 var3, BlockPos var4) {
-      BlockHitResult var5 = var0.clip(new ClipContext(var2, var3, Block.COLLIDER, Fluid.NONE, var1));
-      return var5.getType() == Type.BLOCK && var5.getBlockPos().equals(var4) ? var5 : null;
+   private static BlockHitResult rayHits(MineWorld world, MineBody body, Vec3 from, Vec3 to, BlockPos block) {
+      BlockHitResult hit = world.blocks().clip(new ClipContext(from, to, Block.COLLIDER, Fluid.NONE, body.collision()));
+      return hit.getType() == Type.BLOCK && hit.getBlockPos().equals(block) ? hit : null;
    }
 
-   private static boolean hasExposedFace(ClientLevel var0, BlockPos var1) {
-      for (Direction var5 : FACES) {
-         BlockPos var6 = var1.relative(var5);
-         if (var0.hasChunk(var6.getX() >> 4, var6.getZ() >> 4) && !var0.getBlockState(var6).isCollisionShapeFullBlock(var0, var6)) {
-            return true;
+   /** Ticks a walk along {@code path} takes, from its start, at walking speed, with a little for starting, stopping and jumps. */
+   static double walkTicks(List<Vec3> path, Vec3 from) {
+      double length = 0.0;
+      double jumps = 0.0;
+      Vec3 previous = from;
+      for (Vec3 point : path) {
+         length += point.subtract(previous).horizontalDistance();
+         if (point.y - previous.y > 0.6) {
+            jumps++;
          }
+         previous = point;
       }
-
-      return false;
-   }
-
-   record Target(BlockPos block, List<Vec3> path) {
+      return length / PathSteering.WALK + 5.0 + 5.0 * jumps;
    }
 }

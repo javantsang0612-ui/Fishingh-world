@@ -1,5 +1,6 @@
 package io.github.worldautofish;
 
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -27,7 +28,7 @@ import net.minecraft.world.phys.shapes.VoxelShape;
  * Spots next to drops, water and walls cost a little more, so routes keep to the middle of
  * paths, and jumps cost extra, so the player only jumps where it saves real distance.
  */
-final class WalkPath {
+public final class WalkPath {
    private static final int MAX_VISITED = 7000;
    /** Search budget for long walks such as to the fish vendor. */
    private static final int NEAR_BUDGET = 16000;
@@ -48,7 +49,12 @@ final class WalkPath {
    private static final int[][] SIDES = new int[][]{{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
    private static final Node NO_NODE = new Node(0, Integer.MIN_VALUE, 0);
    private final WalkPath.Ground ground;
-   private final HashMap<Long, Node> standing = new HashMap<>();
+   /**
+    * Standing spots looked up so far, by packed block position. (A fastutil map: it mixes the key's
+    * bits, where java.util.HashMap's Long hash folded the packed x and z onto each other and piled
+    * neighbouring spots into the same buckets.)
+    */
+   private final Long2ObjectOpenHashMap<Node> standing = new Long2ObjectOpenHashMap<>();
    private final HashMap<Node, Double> edgeCosts = new HashMap<>();
 
    private WalkPath(WalkPath.Ground ground) {
@@ -95,6 +101,67 @@ final class WalkPath {
    /** A search spreading out from {@code from} in order of walking cost, a little per call. */
    static Flood flood(WalkPath.Ground ground, Vec3 from, double radius, int maxNodes) {
       return new WalkPath(ground).new Flood(from, radius, maxNodes);
+   }
+
+   /** Whether a standing spot (feet position) will do, for {@link #toStand}. */
+   public interface StandTest {
+      boolean ok(Vec3 feet);
+   }
+
+   /**
+    * The cheapest walk from {@code from} to a standing spot from which a block can be worked on:
+    * an A* search over standing spots (the same moves and costs as {@link #find}) toward
+    * {@code aim}, that ends at the first spot it takes off its list whose eye ({@code eyeHeight}
+    * above the feet) is within {@code reach} of {@code aim} and that passes {@code test}. So the
+    * spot is found by the same search as the way there, instead of listing spots first and then
+    * searching a way to each.
+    *
+    * @param budget spots searched at most
+    * @param maxTests spots given to {@code test} at most (each may cost raycasts)
+    * @param radius how far (horizontally) from {@code from} the search may go
+    * @return the straightened route, empty when no such spot was found
+    */
+   static List<Vec3> toStand(Ground ground, Vec3 from, Vec3 aim, double eyeHeight, double reach, StandTest test, int budget, int maxTests, double radius) {
+      return new WalkPath(ground).searchStand(from, aim, eyeHeight, reach, test, budget, maxTests, radius);
+   }
+
+   private List<Vec3> searchStand(Vec3 from, Vec3 aim, double eyeHeight, double reach, StandTest test, int budget, int maxTests, double radius) {
+      Node start = this.nearest(from, 1);
+      if (start == null) {
+         return List.of();
+      }
+      Estimate estimate = node -> {
+         Vec3 c = node.center();
+         double dx = c.x - aim.x;
+         double dz = c.z - aim.z;
+         return Math.max(0.0, Math.sqrt(dx * dx + dz * dz) - reach);
+      };
+      PriorityQueue<Visit> open = new PriorityQueue<>(Comparator.comparingDouble(Visit::estimate));
+      HashMap<Node, Double> costs = new HashMap<>();
+      open.add(new Visit(start, null, 0.0, estimate.of(start)));
+      costs.put(start, 0.0);
+      double reachSqr = reach * reach;
+      int visited = 0;
+      int tests = 0;
+      while (!open.isEmpty() && visited < budget && tests < maxTests) {
+         Visit visit = open.remove();
+         if (visit.cost() > costs.get(visit.node())) {
+            continue;
+         }
+         visited++;
+         Vec3 feet = visit.node().center();
+         double ex = feet.x - aim.x;
+         double ey = feet.y + eyeHeight - aim.y;
+         double ez = feet.z - aim.z;
+         if (ex * ex + ey * ey + ez * ez <= reachSqr) {
+            tests++;
+            if (test.ok(feet)) {
+               return this.smooth(steps(visit), from, feet);
+            }
+         }
+         this.expand(visit, costs, open, estimate, radius, from);
+      }
+      return List.of();
    }
 
    /**
@@ -592,12 +659,12 @@ final class WalkPath {
    }
 
    /** Holds a fluid, or hurts or traps a player (see {@link #hazard}). */
-   private static boolean unsafe(BlockState state) {
+   public static boolean unsafe(BlockState state) {
       return !state.getFluidState().isEmpty() || hazard(state);
    }
 
    /** Blocks that hurt or trap a player standing on or in them. */
-   private static boolean hazard(BlockState state) {
+   public static boolean hazard(BlockState state) {
       return state.is(Blocks.CACTUS)
          || state.is(Blocks.FIRE)
          || state.is(Blocks.SOUL_FIRE)
@@ -617,7 +684,7 @@ final class WalkPath {
       return points;
    }
 
-   interface Ground {
+   public interface Ground {
       /** Top of the block at (x, y, z) if a player could stand on it, else NaN. */
       double surface(int x, int y, int z);
 

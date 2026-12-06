@@ -40,6 +40,10 @@ import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.MultiPlayerGameMode;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.core.Direction;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.tags.FluidTags;
@@ -321,11 +325,9 @@ public final class AutoFishClient implements ClientModInitializer {
    };
    private ShoreSpotFinder.Spot islandFishingSpot;
    private int shoreSearchTicks;
-   private static final int MINE_RESET_SETTLE_TICKS = 6;
-   private CoalMinePlanner.Target miningTarget;
-   private final Map<BlockPos, Long> skippedMiningBlocks = new HashMap<>();
-   private boolean breakingBlock;
-   private int mineAttemptTicks;
+   /** The F7 coal miner and the adapters it acts through. */
+   private final CoalMiner miner = new CoalMiner();
+   private final GameMine gameMine = new GameMine();
    // Selling trip.
    private Entity vendor;
    private boolean resumeFishing;
@@ -442,11 +444,11 @@ public final class AutoFishClient implements ClientModInitializer {
       Vec3 position = mc.player.position();
       boolean mining = SESSION.phase == AutoFishClient.Phase.MINE_COAL;
       if (mining && position.y - SESSION.lastPosition.y >= 2.0) {
-         SESSION.resetCoalMining(mc);
+         // The mine was reset: forget the target, route and skipped blocks, settle, then look again.
+         SESSION.miner.teleportedUp(SESSION.gameMine);
          SESSION.resetWalkingPath();
          SESSION.walk = false;
          SESSION.jump = false;
-         SESSION.delay = MINE_RESET_SETTLE_TICKS;
       } else if (position.distanceToSqr(SESSION.lastPosition) >= 16.0) {
          if (mining) {
             SESSION.stop(mc, "Mining stopped after the server moved you.");
@@ -2791,11 +2793,7 @@ public final class AutoFishClient implements ClientModInitializer {
       Vec3 toTarget = target.subtract(position);
       if (this.walkingProgress.stalled(this.walkingStep, toTarget.length())) {
          if (++this.replans > 2) {
-            if (this.phase == AutoFishClient.Phase.MINE_COAL) {
-               this.skipMiningTarget(mc);
-            } else {
-               this.stop(mc, "Walking stopped. A path obstacle could not be cleared.");
-            }
+            this.stop(mc, "Walking stopped. A path obstacle could not be cleared.");
          } else {
             this.walkingPath = List.of();
             this.walkingProgress.reset();
@@ -2806,15 +2804,13 @@ public final class AutoFishClient implements ClientModInitializer {
       boolean last = this.walkingStep == this.walkingPath.size() - 1;
       boolean finalApproach = last && toTarget.horizontalDistance() < 1.0
          && (this.phase == AutoFishClient.Phase.TO_SHORE || this.phase == AutoFishClient.Phase.RETURN);
-      if (this.phase == AutoFishClient.Phase.MINE_COAL || finalApproach) {
-         // Exact steering for the last step onto a fishing spot at the water's edge, and for mining:
-         // the cast is planned from that exact spot, so stopping short can leave no water in reach.
+      if (finalApproach) {
+         // Exact steering for the last step onto a fishing spot at the water's edge: the cast is
+         // planned from that exact spot, so stopping short can leave no water in reach.
+         // (The F7 miner steers the same way, in CoalMiner.)
          float wanted = (float)Math.toDegrees(Math.atan2(-toTarget.x, toTarget.z));
          float error = Mth.wrapDegrees(wanted - this.player.getYRot());
          this.player.setYRot(this.player.getYRot() + turnStep(error));
-         if (this.phase == AutoFishClient.Phase.MINE_COAL) {
-            this.player.setXRot(Mth.approach(this.player.getXRot(), 0.0F, 6.0F));
-         }
          Vec3 next = this.walkingStep + 1 < this.walkingPath.size() ? this.walkingPath.get(this.walkingStep + 1) : null;
          this.walkingInput = PathSteering.movement(position, this.player.getDeltaMovement(), target, next, this.player.getYRot());
          this.walk = this.walkingInput.lengthSquared() > 1.0E-4F;
@@ -2929,11 +2925,14 @@ public final class AutoFishClient implements ClientModInitializer {
          this.stopForGood(var1, "Coal mining on. Press F7 or move manually to stop.");
          this.phase = AutoFishClient.Phase.MINE_COAL;
          this.delay = 0;
+         // The miner keeps its own route; the fishing phases' walking state is cleared, as the
+         // miner's first target used to do when it shared it.
+         this.resetWalkingPath();
+         this.miner.start();
       }
    }
 
    private void mineCoal(Minecraft mc) {
-      ClientLevel level = mc.level;
       if (!CoalMinePlanner.hasPickaxe(this.player.getMainHandItem())) {
          this.stop(mc, "Mining stopped. Equip a pickaxe and press F7.");
          return;
@@ -2942,105 +2941,176 @@ public final class AutoFishClient implements ClientModInitializer {
          this.stopCoalBreak(mc);
          return;
       }
-      if (this.miningTarget == null) {
-         if (this.delay > 0) {
-            this.delay--;
-            return;
-         }
-         this.skippedMiningBlocks.values().removeIf(until -> until <= level.getGameTime());
-         this.miningTarget = CoalMinePlanner.find(level, this.player, this.skippedMiningBlocks.keySet());
-         if (this.miningTarget == null) {
-            this.delay = 12;
-            return;
-         }
-         this.resetWalkingPath();
-         this.walkingPath = this.miningTarget.path();
-      }
-
-      BlockPos block = this.miningTarget.block();
-      if (!level.hasChunk(block.getX() >> 4, block.getZ() >> 4) || !CoalMinePlanner.isMineable(level.getBlockState(block))) {
-         this.clearMiningTarget(mc);
-         this.delay = 3;
-         return;
-      }
-      Vec3 eye = this.player.getEyePosition();
-      BlockHitResult hit = CoalMinePlanner.visibleHit(level, this.player, eye, block);
-      if (hit == null || !CoalMinePlanner.withinReach(this.player, eye, hit, 0.0)
-         || CoalMinePlanner.supportsPlayer(this.player.position(), this.player.getBbWidth() / 2.0F, block)) {
-         this.walkToMiningTarget(mc);
-         return;
-      }
-
-      Vec3 aim = hit.getLocation().subtract(eye);
-      float yaw = (float)Math.toDegrees(Math.atan2(-aim.x, aim.z));
-      float pitch = (float)-Math.toDegrees(Math.atan2(aim.y, aim.horizontalDistance()));
-      if (!this.aim(yaw, pitch)) {
-         this.stopCoalBreak(mc);
-         return;
-      }
-      BlockHitResult aimedHit = CoalMinePlanner.aimedHit(level, this.player, block);
-      if (aimedHit == null || ++this.mineAttemptTicks > 200) {
-         this.skipMiningTarget(mc);
-         return;
-      }
-      MultiPlayerGameMode gameMode = mc.gameMode;
-      boolean swung = this.breakingBlock
-         ? gameMode.continueDestroyBlock(block, aimedHit.getDirection())
-         : gameMode.startDestroyBlock(block, aimedHit.getDirection());
-      this.breakingBlock = gameMode.isDestroying();
-      if (swung) {
-         level.addBreakingBlockEffect(block, aimedHit.getDirection());
-         this.player.swing(InteractionHand.MAIN_HAND);
-      }
-   }
-
-   private void walkToMiningTarget(Minecraft var1) {
-      this.stopCoalBreak(var1);
-      if (this.walkingPath.isEmpty()) {
-         this.walkingPath = CoalMinePlanner.approach(var1.level, this.player, this.miningTarget.block());
-         this.walkingStep = 0;
-      }
-
-      this.walkingStep = WalkPath.advance(this.walkingPath, this.walkingStep, this.player.position(), this.player.onGround());
-      if (this.walkingStep == this.walkingPath.size()) {
-         this.skipMiningTarget(var1);
-      } else {
-         this.steerAlongPath(var1);
-      }
-   }
-
-   private void skipMiningTarget(Minecraft var1) {
-      this.skippedMiningBlocks.put(this.miningTarget.block(), var1.level.getGameTime() + 100L);
-      this.clearMiningTarget(var1);
-      this.delay = 4;
-   }
-
-   private void clearMiningTarget(Minecraft var1) {
-      this.stopCoalBreak(var1);
-      this.miningTarget = null;
-      this.mineAttemptTicks = 0;
+      this.miner.tick(this.gameMine, this.gameMine, this.gameMine);
    }
 
    private void resetCoalMining(Minecraft var1) {
-      this.clearMiningTarget(var1);
-      this.skippedMiningBlocks.clear();
+      this.miner.reset(this.gameMine);
    }
 
    private void stopCoalBreak(Minecraft var1) {
-      if (this.breakingBlock && var1.gameMode != null) {
-         var1.gameMode.stopDestroyBlock();
-      }
+      this.miner.stopBreak(this.gameMine);
+   }
 
-      this.breakingBlock = false;
+   /**
+    * The server changed a block (ClientLevel.setServerVerifiedBlockState, or syncBlockState when it
+    * corrects a predicted break): the F7 miner checks what depended on it.
+    */
+   public static void serverBlockChanged(BlockPos pos) {
+      if (SESSION.phase == AutoFishClient.Phase.MINE_COAL) {
+         SESSION.miner.blockChanged(pos);
+      }
+   }
+
+   /** A chunk column was received (again) or unloaded (ClientLevel.onChunkLoaded / unload): the F7 miner reads its blocks near the player again. */
+   public static void chunkChanged(int chunkX, int chunkZ) {
+      if (SESSION.phase == AutoFishClient.Phase.MINE_COAL) {
+         SESSION.miner.chunkChanged(chunkX, chunkZ);
+      }
    }
 
    public static boolean holdingCoalBreak() {
       Minecraft var0 = Minecraft.getInstance();
-      return SESSION.breakingBlock
+      return SESSION.miner.breaking()
          && SESSION.phase == AutoFishClient.Phase.MINE_COAL
          && hasActiveSession(var0)
          && var0.gui.screen() == null
          && var0.gui.overlay() == null;
+   }
+
+   /**
+    * The game as the F7 miner sees it: the client level, the player and the game mode. Read fresh
+    * on every call, so it is always the current world and player.
+    */
+   private final class GameMine implements MineWorld, MineBody, MineActions {
+      private ClientLevel level() {
+         return Minecraft.getInstance().level;
+      }
+
+      @Override
+      public BlockGetter blocks() {
+         return this.level();
+      }
+
+      @Override
+      public boolean hasChunk(int chunkX, int chunkZ) {
+         return this.level().hasChunk(chunkX, chunkZ);
+      }
+
+      @Override
+      public long gameTime() {
+         return this.level().getGameTime();
+      }
+
+      @Override
+      public WalkPath.Ground ground() {
+         return WalkPath.ground(this.level(), AutoFishClient.this.player);
+      }
+
+      @Override
+      public Vec3 position() {
+         return AutoFishClient.this.player.position();
+      }
+
+      @Override
+      public Vec3 eyePosition() {
+         return AutoFishClient.this.player.getEyePosition();
+      }
+
+      @Override
+      public float eyeHeight() {
+         return AutoFishClient.this.player.getEyeHeight();
+      }
+
+      @Override
+      public float bbWidth() {
+         return AutoFishClient.this.player.getBbWidth();
+      }
+
+      @Override
+      public boolean onGround() {
+         return AutoFishClient.this.player.onGround();
+      }
+
+      @Override
+      public double reach() {
+         return AutoFishClient.this.player.blockInteractionRange();
+      }
+
+      @Override
+      public float yaw() {
+         return AutoFishClient.this.player.getYRot();
+      }
+
+      @Override
+      public float pitch() {
+         return AutoFishClient.this.player.getXRot();
+      }
+
+      @Override
+      public Vec3 velocity() {
+         return AutoFishClient.this.player.getDeltaMovement();
+      }
+
+      @Override
+      public Vec3 viewVector() {
+         return AutoFishClient.this.player.getViewVector(1.0F);
+      }
+
+      @Override
+      public CollisionContext collision() {
+         return CollisionContext.of(AutoFishClient.this.player);
+      }
+
+      @Override
+      public float destroyProgress(BlockState state, BlockPos pos) {
+         LocalPlayer player = AutoFishClient.this.player;
+         float progress = state.getDestroyProgress(player, this.level(), pos);
+         // The game's figure is five times lower in the air; the miner only breaks on the ground.
+         return player.onGround() ? progress : progress * 5.0F;
+      }
+
+      @Override
+      public void steer(Vec2 input, boolean walk, boolean jump) {
+         AutoFishClient.this.walkingInput = input;
+         AutoFishClient.this.walk = walk;
+         AutoFishClient.this.jump = jump;
+      }
+
+      @Override
+      public void look(float yaw, float pitch) {
+         AutoFishClient.this.player.setYRot(yaw);
+         AutoFishClient.this.player.setXRot(pitch);
+      }
+
+      @Override
+      public boolean startDestroy(BlockPos pos, Direction face) {
+         return Minecraft.getInstance().gameMode.startDestroyBlock(pos, face);
+      }
+
+      @Override
+      public boolean continueDestroy(BlockPos pos, Direction face) {
+         return Minecraft.getInstance().gameMode.continueDestroyBlock(pos, face);
+      }
+
+      @Override
+      public boolean destroying() {
+         return Minecraft.getInstance().gameMode.isDestroying();
+      }
+
+      @Override
+      public void stopDestroy() {
+         MultiPlayerGameMode gameMode = Minecraft.getInstance().gameMode;
+         if (gameMode != null) {
+            gameMode.stopDestroyBlock();
+         }
+      }
+
+      @Override
+      public void swing(BlockPos pos, Direction face) {
+         this.level().addBreakingBlockEffect(pos, face);
+         AutoFishClient.this.player.swing(InteractionHand.MAIN_HAND);
+      }
    }
 
    private InteractionHand rodHand() {

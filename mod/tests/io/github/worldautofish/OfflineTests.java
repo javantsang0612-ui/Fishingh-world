@@ -90,8 +90,61 @@ public class OfflineTests {
       check("a block supporting the player is detected", CoalMinePlanner.supportsPlayer(new Vec3(0.5, 65, 0.5), 0.3, new BlockPos(0, 64, 0)), true);
    }
 
+   /** The F7 miner's block grid: fluids and blocks that hurt are marked, and chunk data or unloads reach it (MineGrid.markChunk). */
+   static void mineGridChecks() {
+      Map<BlockPos, BlockState> blocks = new HashMap<>();
+      boolean[] loaded = {true};
+      BlockGetter level = new BlockGetter() {
+         public BlockState getBlockState(BlockPos pos) { return blocks.getOrDefault(pos, Blocks.AIR.defaultBlockState()); }
+         public FluidState getFluidState(BlockPos pos) { return getBlockState(pos).getFluidState(); }
+         public BlockEntity getBlockEntity(BlockPos pos) { return null; }
+         public int getHeight() { return 384; }
+         public int getMinY() { return -64; }
+      };
+      MineWorld world = new MineWorld() {
+         public BlockGetter blocks() { return level; }
+         public boolean hasChunk(int x, int z) { return loaded[0] || x != 0 || z != 0; }
+         public long gameTime() { return 0L; }
+         public WalkPath.Ground ground() { return null; }
+      };
+      BlockPos p = new BlockPos(0, 0, 0);
+      byte lava = MineGrid.classify(level, p, Blocks.LAVA.defaultBlockState());
+      byte water = MineGrid.classify(level, p, Blocks.WATER.defaultBlockState());
+      byte magma = MineGrid.classify(level, p, Blocks.MAGMA_BLOCK.defaultBlockState());
+      byte fire = MineGrid.classify(level, p, Blocks.FIRE.defaultBlockState());
+      check("grid: lava is a hazard, open in shape", MineGrid.hazard(lava) && MineGrid.shape(lava) == MineGrid.OPEN, true);
+      check("grid: water is a hazard, open in shape", MineGrid.hazard(water) && MineGrid.shape(water) == MineGrid.OPEN, true);
+      check("grid: fire is a hazard, open in shape", MineGrid.hazard(fire) && MineGrid.shape(fire) == MineGrid.OPEN, true);
+      check("grid: magma is a hazard, a full block in shape", MineGrid.hazard(magma) && MineGrid.shape(magma) == MineGrid.SOLID, true);
+      check("grid: stone, coal and air are no hazards", MineGrid.classify(level, p, Blocks.STONE.defaultBlockState()) == MineGrid.FILLER
+         && MineGrid.classify(level, p, Blocks.COAL_ORE.defaultBlockState()) == MineGrid.COAL && MineGrid.classify(level, p, Blocks.AIR.defaultBlockState()) == MineGrid.OPEN, true);
+      check("grid: a side next to lava counts as exposed (as 1.14.3), next to magma it does not", MineGrid.exposing(lava) && !MineGrid.exposing(magma), true);
+
+      blocks.put(new BlockPos(3, 64, 0), Blocks.STONE.defaultBlockState());
+      MineGrid grid = new MineGrid();
+      grid.follow(world, new Vec3(0.5, 64.0, 0.5));
+      List<String> changes = new ArrayList<>();
+      MineGrid.Listener listener = (x, y, z, before, after) -> changes.add(x + "," + y + "," + z + " " + before + ">" + after);
+      check("grid: the stone is read", grid.code(3, 64, 0), MineGrid.FILLER);
+      blocks.remove(new BlockPos(3, 64, 0));
+      grid.flush(world, listener);
+      check("grid: a change nobody reported is not seen yet", grid.code(3, 64, 0), MineGrid.FILLER);
+      grid.markChunk(5, 5);
+      grid.flush(world, listener);
+      check("grid: chunk data far away is ignored", changes, List.of());
+      grid.markChunk(0, 0);
+      grid.flush(world, listener);
+      check("grid: chunk data received again is read again", changes, List.of("3,64,0 " + MineGrid.FILLER + ">" + MineGrid.OPEN));
+      check("grid: the block is gone", grid.code(3, 64, 0), MineGrid.OPEN);
+      loaded[0] = false;
+      grid.markChunk(0, 0);
+      grid.flush(world, listener);
+      check("grid: an unloaded chunk reads as unloaded", grid.code(3, 64, 0) == MineGrid.UNLOADED && grid.code(-1, 64, 0) != MineGrid.UNLOADED, true);
+   }
+
    public static void main(String[] a) {
       miningChecks();
+      mineGridChecks();
       // --- Math game text
       check("plain", FishingMathGame.solve("8 + 6 = ?"), 14L);
       check("colour codes", FishingMathGame.solve("§a8 §2+ §96 §b= §a?"), 14L);
