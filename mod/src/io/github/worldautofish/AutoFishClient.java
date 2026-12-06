@@ -179,8 +179,6 @@ public final class AutoFishClient implements ClientModInitializer {
    private int replans;
    private int delay;
    private int dryTicks;
-   private int dropCooldown;
-   private int nextCleanupSlot = -1;
    private FishingHook reeledBobber;
    private int reelWaitTicks;
    // Feeding Frenzy.
@@ -671,6 +669,7 @@ public final class AutoFishClient implements ClientModInitializer {
          case WAIT_FOR_SALE -> this.finishSale(mc);
          case RETURN -> this.walkBack(mc);
          case MULTIPLIER -> this.useMultipliers(mc);
+         case TRASH -> this.useTrash(mc);
          case CRATE -> this.crate(mc);
          case ENTER_WATER -> this.enterWater(mc);
          case LEAVE_WATER -> this.leaveWater(mc);
@@ -1149,9 +1148,7 @@ public final class AutoFishClient implements ClientModInitializer {
          this.delay--;
       }
 
-      // With little space left, first throw away the fish not worth keeping; whatever fish remain are sold.
-      // Not during a frenzy, which keeps casting until the inventory is completely full.
-      if ((!this.frenzyActive || full) && this.cleanInventory(mc, lowSpace) || waiting) {
+      if (waiting) {
          return;
       }
       // During a frenzy keep fishing until the inventory is completely full.
@@ -1166,7 +1163,11 @@ public final class AutoFishClient implements ClientModInitializer {
       } else if (hook == null) {
          this.reeledBobber = null;
          this.splashedBobber = null;
-         if (sell) {
+         // With little space left, the junk goes into /trash first (never thrown into the water);
+         // whatever fish remain are sold. Not during a frenzy, which keeps casting until the inventory is full.
+         if (lowSpace && (!this.frenzyActive || full) && this.trashDue()) {
+            this.startTrash(mc);
+         } else if (sell) {
             CloudBridge.onAutoSell(this.freeSlots(), fishToSell);
             this.startSelling(mc, true);
          } else if (full) {
@@ -1426,6 +1427,176 @@ public final class AutoFishClient implements ClientModInitializer {
          }
       }
       this.multiplierState = 0;
+   }
+
+   // ---------------------------------------------------------------- /trash
+
+   /** After /trash failed (no menu, or a menu that was not empty), wait this long before trying again. */
+   private static final long TRASH_RETRY_MS = TimeUnit.MINUTES.toMillis(5);
+   private int trashState;
+   private int trashWait;
+   /** Ticks spent in this /trash step; it gives up after 30 seconds whatever happens. */
+   private int trashTicks;
+   private int trashMoved;
+   private int trashSource = -1;
+   private ItemStack trashStackBefore = ItemStack.EMPTY;
+   private final Set<Integer> trashSkipped = new HashSet<>();
+   private long trashRetryAt;
+
+   /** An item in the player's inventory (main 36 slots) that is junk: what the mod used to throw out. */
+   private boolean isTrash(Slot slot) {
+      int index = slot.getContainerSlot();
+      return slot.container == this.player.getInventory() && index >= 0 && index < 36 && slot.hasItem() && slot.mayPickup(this.player)
+         && CatchFilter.classify(slot.getItem()) == CatchFilter.Decision.DROP && !this.keepMultiplier(index);
+   }
+
+   private boolean trashDue() {
+      if (System.currentTimeMillis() < this.trashRetryAt) {
+         return false;
+      }
+      for (Slot slot : this.player.inventoryMenu.slots) {
+         if (this.isTrash(slot)) {
+            return true;
+         }
+      }
+      return false;
+   }
+
+   private void startTrash(Minecraft mc) {
+      this.phase = AutoFishClient.Phase.TRASH;
+      this.trashState = 1;
+      this.trashMoved = 0;
+      this.trashSource = -1;
+      this.trashSkipped.clear();
+      this.trashTicks = 0;
+      this.delay = Human.reaction(4, 8);
+   }
+
+   /**
+    * /trash opens a menu; every junk item goes in with a shift-click, and closing the menu deletes
+    * them. Nothing is ever thrown on the ground or into the water. Then back to fishing.
+    */
+   private void useTrash(Minecraft mc) {
+      AbstractContainerScreen<?> screen = this.vendorScreen(mc);
+      boolean menuOpen = screen != null && screen.getMenu() != this.player.inventoryMenu
+         && !FishingMathGame.looksLikeMathGame(screen.getMenu(), this.player.getInventory());
+      if (++this.trashTicks > 600 && (!menuOpen || screen.getMenu().getCarried().isEmpty())) {
+         this.trashFailed(mc, menuOpen, "/trash took too long.");
+         return;
+      }
+      if (this.delay > 0) {
+         this.delay--;
+         return;
+      }
+      switch (this.trashState) {
+         case 1 -> {
+            if (mc.gui.screen() != null) {
+               // A screen of the player's own (chat, say): wait for it.
+               return;
+            }
+            this.player.connection.sendCommand("trash");
+            this.trashState = 2;
+            this.trashWait = 100;
+         }
+         case 2 -> {
+            if (!menuOpen) {
+               if (--this.trashWait <= 0) {
+                  this.trashFailed(mc, false, "/trash did not open a menu.");
+               }
+               return;
+            }
+            // Only an empty menu is taken for the trash one: never put junk in a menu that holds anything.
+            for (Slot slot : screen.getMenu().slots) {
+               if (slot.container != this.player.getInventory() && slot.hasItem()) {
+                  this.trashFailed(mc, true, "The menu /trash opened was not empty, so nothing was put in it.");
+                  return;
+               }
+            }
+            this.trashState = 3;
+            this.delay = Human.reaction(6, 10);
+         }
+         case 3 -> {
+            if (!menuOpen) {
+               // Closed by someone else: whatever went in is gone; the rest waits for next time.
+               this.finishTrash(mc, false);
+               return;
+            }
+            AbstractContainerMenu menu = screen.getMenu();
+            if (this.trashSource >= 0) {
+               // Did the last shift-click move it?
+               ItemStack now = menu.getSlot(this.trashSource).getItem();
+               if (now.isEmpty() || now.getCount() < this.trashStackBefore.getCount() || !ItemStack.isSameItem(now, this.trashStackBefore)) {
+                  this.trashMoved += this.trashStackBefore.getCount() - (ItemStack.isSameItem(now, this.trashStackBefore) ? now.getCount() : 0);
+               } else {
+                  this.trashSkipped.add(this.trashSource);
+               }
+               this.trashSource = -1;
+            }
+            if (!menu.getCarried().isEmpty()) {
+               return;
+            }
+            boolean room = false;
+            for (Slot slot : menu.slots) {
+               room |= slot.container != this.player.getInventory() && !slot.hasItem();
+            }
+            Slot next = null;
+            for (Slot slot : menu.slots) {
+               if (next == null && !this.trashSkipped.contains(slot.index) && this.isTrash(slot)) {
+                  next = slot;
+               }
+            }
+            if (next == null || !room) {
+               this.finishTrash(mc, true);
+               return;
+            }
+            this.trashSource = next.index;
+            this.trashStackBefore = next.getItem().copy();
+            mc.gameMode.handleContainerInput(menu.containerId, next.index, 0, ContainerInput.QUICK_MOVE, this.player);
+            this.delay = Human.reaction(4, 8);
+         }
+         default -> this.finishTrash(mc, menuOpen);
+      }
+   }
+
+   private void finishTrash(Minecraft mc, boolean menuOpen) {
+      if (menuOpen) {
+         // Closing the /trash menu deletes what is in it.
+         this.player.closeContainer();
+      }
+      if (this.trashMoved > 0) {
+         message(mc, "Put " + this.trashMoved + " junk item" + (this.trashMoved == 1 ? "" : "s") + " in /trash. Back to fishing.");
+      } else {
+         // Nothing would go in: do not try again straight away.
+         this.trashRetryAt = System.currentTimeMillis() + TRASH_RETRY_MS;
+      }
+      this.trashState = 0;
+      this.trashSource = -1;
+      this.phase = AutoFishClient.Phase.FISH;
+      this.delay = Human.reaction(8, 14);
+      this.dryTicks = 0;
+   }
+
+   private void trashFailed(Minecraft mc, boolean menuOpen, String why) {
+      if (menuOpen) {
+         this.player.closeContainer();
+      }
+      this.trashRetryAt = System.currentTimeMillis() + TRASH_RETRY_MS;
+      message(mc, why + " Trying again in 5 min; the junk stays in the inventory meanwhile.");
+      this.trashState = 0;
+      this.trashSource = -1;
+      this.phase = AutoFishClient.Phase.FISH;
+      this.delay = Human.reaction(8, 14);
+      this.dryTicks = 0;
+   }
+
+   /** The /trash step cut short (stopped, or moved by the server): close its menu if it is open. */
+   private void endTrash() {
+      if (this.trashState >= 2 && this.player != null && this.player.containerMenu != this.player.inventoryMenu
+         && !FishingMathGame.looksLikeMathGame(this.player.containerMenu, this.player.getInventory())) {
+         this.player.closeContainer();
+      }
+      this.trashState = 0;
+      this.trashSource = -1;
    }
 
    // ---------------------------------------------------------------- Feeding Frenzy
@@ -2530,7 +2701,6 @@ public final class AutoFishClient implements ClientModInitializer {
       int sold = this.fishBeforeTrip - left;
       this.vendor = null;
       this.vendorRootScreen = null;
-      this.nextCleanupSlot = -1;
       CloudBridge.onSaleFinished(sold);
       if (this.resumeFishing) {
          this.headBack(mc, "Sold " + sold + " fish.");
@@ -2667,6 +2837,7 @@ public final class AutoFishClient implements ClientModInitializer {
     */
    private void beginShoreSearch(Minecraft mc, boolean newIsland) {
       this.endMultiplierRound(mc);
+      this.endTrash();
       this.phase = AutoFishClient.Phase.FIND_SHORE;
       this.delay = ARRIVAL_SETTLE_TICKS;
       this.shoreSearchTicks = 0;
@@ -2694,8 +2865,6 @@ public final class AutoFishClient implements ClientModInitializer {
       this.islandFishingSpot = null;
       this.reeledBobber = null;
       this.splashedBobber = null;
-      this.nextCleanupSlot = -1;
-      this.dropCooldown = 0;
       this.vendor = null;
       this.vendorRootScreen = null;
       this.walk = false;
@@ -2916,6 +3085,7 @@ public final class AutoFishClient implements ClientModInitializer {
       this.frenzyActive = false;
       this.frenzyReady = false;
       this.endMultiplierRound(mc);
+      this.endTrash();
       this.waterFishing = false;
       this.waterEntryFailures = 0;
       this.enteringWater = false;
@@ -3070,54 +3240,6 @@ public final class AutoFishClient implements ClientModInitializer {
          ? Human.reaction(FRENZY_RECAST_MIN_TICKS, FRENZY_RECAST_MAX_TICKS)
          : Human.reaction(RECAST_MIN_TICKS, RECAST_MAX_TICKS);
       this.reelWaitTicks = 0;
-   }
-
-   private boolean cleanInventory(Minecraft var1, boolean var2) {
-      InventoryMenu var3 = this.player.inventoryMenu;
-      if (this.player.containerMenu == var3 && var3.getCarried().isEmpty()) {
-         if (this.dropCooldown > 0) {
-            this.dropCooldown--;
-            return true;
-         } else {
-            int var4 = var3.slots.size();
-            if (!this.beginOrContinueCleanup(var2, var4)) {
-               return false;
-            } else {
-               Inventory var5 = this.player.getInventory();
-
-               while (this.nextCleanupSlot < var4) {
-                  Slot var6 = var3.getSlot(this.nextCleanupSlot++);
-                  int var7 = var6.getContainerSlot();
-                  if (var6.container == var5
-                     && var7 >= 0
-                     && var7 < 36
-                     && var6.mayPickup(this.player)
-                     && CatchFilter.classify(var6.getItem()) == CatchFilter.Decision.DROP
-                     && !this.keepMultiplier(var7)) {
-                     var1.gameMode.handleContainerInput(var3.containerId, var6.index, 1, ContainerInput.THROW, this.player);
-                     this.dropCooldown = 6;
-                     return true;
-                  }
-               }
-
-               return false;
-            }
-         }
-      } else {
-         return false;
-      }
-   }
-
-   private boolean beginOrContinueCleanup(boolean var1, int var2) {
-      if (this.nextCleanupSlot >= var2 && !var1) {
-         this.nextCleanupSlot = -1;
-      }
-
-      if (this.nextCleanupSlot == -1 && var1) {
-         this.nextCleanupSlot = 0;
-      }
-
-      return this.nextCleanupSlot >= 0 && this.nextCleanupSlot < var2;
    }
 
    private boolean hasRecentSplash(FishingHook var1) {
@@ -3675,7 +3797,8 @@ public final class AutoFishClient implements ClientModInitializer {
    /** What the mod is doing, in plain words. */
    private String doing() {
       return switch (this.phase) {
-         case OFF -> this.retryAt != 0L ? "Stopped; starting again by itself in " + Math.max(0L, (this.retryAt - this.clock) / 20L) + " s" : "Off";
+         case OFF -> this.breakUntil != 0L ? "On a break; fishing again in " + Math.max(1L, (this.breakUntil - System.currentTimeMillis()) / 60_000L) + " min"
+            : this.retryAt != 0L ? "Stopped; starting again by itself in " + Math.max(0L, (this.retryAt - this.clock) / 20L) + " s" : "Off";
          case FISH -> this.frenzyActive ? "Fishing (Feeding Frenzy)" : this.waterFishing ? "Fishing in the water" : "Fishing";
          case MINE_COAL -> "Mining coal";
          case FIND_SHORE -> "Looking for the water";
@@ -3684,6 +3807,7 @@ public final class AutoFishClient implements ClientModInitializer {
          case FACE_VENDOR, OPEN_VENDOR, OPEN_FISH_MENU, DEPOSIT_FISH, COMMIT_DEPOSIT, WAIT_FOR_SALE -> "Selling fish";
          case RETURN -> "Walking back to the fishing spot";
          case MULTIPLIER -> "Using multipliers";
+         case TRASH -> "Putting junk in /trash";
          case CRATE -> "Chained crate";
          case ENTER_WATER -> "Walking into the water";
          case LEAVE_WATER -> "Leaving the water to sell";
@@ -3992,7 +4116,7 @@ public final class AutoFishClient implements ClientModInitializer {
          case MINE_COAL -> {
             return "Coal mining is on, not autofishing.";
          }
-         case MULTIPLIER, CRATE -> {
+         case MULTIPLIER, TRASH, CRATE -> {
             return "Busy right now (" + this.doing() + "). Try again in a moment.";
          }
          case LEAVE_WATER -> {
@@ -4015,7 +4139,6 @@ public final class AutoFishClient implements ClientModInitializer {
             }
             this.vendor = null;
             this.vendorRootScreen = null;
-            this.nextCleanupSlot = -1;
             this.settling = false;
             this.resumeFishing = true;
             this.headBack(mc, "Selling called off from the dashboard.");
@@ -4039,6 +4162,7 @@ public final class AutoFishClient implements ClientModInitializer {
       WAIT_FOR_SALE,
       RETURN,
       MULTIPLIER,
+      TRASH,
       CRATE,
       ENTER_WATER,
       LEAVE_WATER;

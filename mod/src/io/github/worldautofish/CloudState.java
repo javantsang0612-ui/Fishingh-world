@@ -52,7 +52,7 @@ final class CloudState {
       String p = phase == null ? "OFF" : phase;
       return switch (p) {
          case "FISH" -> "fishing";
-         case "CRATE", "MULTIPLIER" -> "busy";
+         case "CRATE", "MULTIPLIER", "TRASH" -> "busy";
          case "LEAVE_WATER", "TO_VENDOR", "FACE_VENDOR", "OPEN_VENDOR", "OPEN_FISH_MENU", "DEPOSIT_FISH", "COMMIT_DEPOSIT", "WAIT_FOR_SALE" -> "selling";
          case "FIND_SHORE", "TO_SHORE", "ENTER_WATER" -> "walking";
          case "RETURN" -> "returning";
