@@ -40,6 +40,7 @@ import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.MultiPlayerGameMode;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.ChatType;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.tags.FluidTags;
@@ -389,13 +390,17 @@ public final class AutoFishClient implements ClientModInitializer {
       ClientTickEvents.END_CLIENT_TICK.register(mc -> {
          SESSION.tick(mc);
          CloudBridge.tick(mc);
+         SESSION.sendAutoReply(mc);
       });
       ControlPanel.start(FabricLoader.getInstance().getConfigDir());
       CloudBridge.init(FabricLoader.getInstance().getConfigDir(), SESSION.new CloudAccess(), category);
       ClientLifecycleEvents.CLIENT_STOPPING.register(CloudBridge::shutdown);
+      AutoReply.load(FabricLoader.getInstance().getConfigDir());
       ClientReceiveMessageEvents.CHAT.register((text, signed, sender, type, time) -> {
          ControlPanel.log("chat", text.getString());
          CloudBridge.onPlayerChat(text, sender == null ? null : sender.name());
+         boolean whisper = type != null && (type.chatType().is(ChatType.MSG_COMMAND_INCOMING) || type.chatType().is(ChatType.TEAM_MSG_COMMAND_INCOMING));
+         SESSION.autoReplyTo(text.getString(), sender == null ? null : sender.name(), whisper);
       });
       ClientReceiveMessageEvents.GAME.register((text, overlay) -> {
          if (overlay) {
@@ -404,6 +409,7 @@ public final class AutoFishClient implements ClientModInitializer {
          } else {
             ControlPanel.log("chat", text.getString());
             CloudBridge.onServerMessage(text);
+            SESSION.autoReplyTo(text.getString(), null, false);
          }
          SESSION.onGameMessage(text);
       });
@@ -3749,6 +3755,39 @@ public final class AutoFishClient implements ClientModInitializer {
       if (mc.player != null) {
          // Straight to the HUD: through the chat listener the mod would read its own words as server messages.
          mc.gui.hud.setOverlayMessage(Component.literal(text), false);
+      }
+   }
+
+   // ---------------------------------------------------------------- Auto-reply
+
+   private final AutoReply autoReply = new AutoReply();
+   private String pendingReply;
+   private long pendingReplyAt;
+
+   /** While autofishing or mining: answer a private message, or a public line with the player's name. */
+   private void autoReplyTo(String line, String sender, boolean whisper) {
+      Minecraft mc = Minecraft.getInstance();
+      if (!AutoReply.enabled() || this.pendingReply != null || this.phase == AutoFishClient.Phase.OFF || !hasWorld(mc) || mc.player == null) {
+         return;
+      }
+      AutoReply.Incoming in = AutoReply.classify(line, sender, whisper, mc.player.getGameProfile().name());
+      String command = this.autoReply.reply(in, System.currentTimeMillis(), Math.random());
+      if (command != null) {
+         this.pendingReply = command;
+         // A moment later, as if typed.
+         this.pendingReplyAt = System.currentTimeMillis() + 1500L + (long)(Math.random() * 2500.0);
+      }
+   }
+
+   private void sendAutoReply(Minecraft mc) {
+      if (this.pendingReply == null || System.currentTimeMillis() < this.pendingReplyAt) {
+         return;
+      }
+      String command = this.pendingReply;
+      this.pendingReply = null;
+      if (this.phase != AutoFishClient.Phase.OFF && hasWorld(mc) && mc.player != null) {
+         mc.player.connection.sendCommand(command);
+         ControlPanel.log("mod", "Auto-reply: /" + command);
       }
    }
 

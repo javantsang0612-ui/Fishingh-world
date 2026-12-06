@@ -75,5 +75,7 @@
   "world_autofish.cloud.paired_as": "Paired as %s",
   "world_autofish.cloud.not_paired": "Not paired",
   "world_autofish.cloud.revoked": "Access was revoked. Pair again with a new code.",
-  "world_autofish.cloud.hud": "Statistics panel..."
+  "world_autofish.cloud.hud": "Statistics panel...",
+  "world_autofish.autoreply.on": "Auto-reply while fishing: ON",
+  "world_autofish.autoreply.off": "Auto-reply while fishing: OFF"
 }

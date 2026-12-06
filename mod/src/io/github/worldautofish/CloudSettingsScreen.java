@@ -47,6 +47,7 @@ final class CloudSettingsScreen extends Screen {
       if (this.bridge == null) {
          this.notice = Component.translatable("world_autofish.cloud.unavailable").getString();
          this.noticeBad = true;
+         this.addRenderableWidget(autoReplyButton(left, y + 40, w));
          this.addRenderableWidget(Button.builder(CommonComponents.GUI_DONE, b -> this.onClose()).bounds(left, this.height - 30, w, 20).build());
          return;
       }
@@ -107,7 +108,21 @@ final class CloudSettingsScreen extends Screen {
       this.addRenderableWidget(Button.builder(Component.translatable("world_autofish.cloud.hud"), b -> this.minecraft.gui.setScreen(new HudEditScreen(this)))
          .bounds(left, y, half, 20).build());
       this.addRenderableWidget(Button.builder(CommonComponents.GUI_DONE, b -> this.onClose()).bounds(left + half + 4, y, half, 20).build());
+      y += 24;
+      this.addRenderableWidget(autoReplyButton(left, y, w));
       this.refresh();
+   }
+
+   /** The auto-reply switch: works with or without the website. */
+   private static Button autoReplyButton(int left, int y, int w) {
+      return Button.builder(autoReplyLabel(), b -> {
+         AutoReply.setEnabled(!AutoReply.enabled());
+         b.setMessage(autoReplyLabel());
+      }).bounds(left, y, w, 20).build();
+   }
+
+   private static Component autoReplyLabel() {
+      return Component.translatable(AutoReply.enabled() ? "world_autofish.autoreply.on" : "world_autofish.autoreply.off");
    }
 
    private void pair() {

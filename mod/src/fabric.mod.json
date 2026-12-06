@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "world_autofish",
-  "version": "1.16.0",
+  "version": "1.15.1",
   "name": "World Autofish",
   "description": "Client-side automatic fishing that sells to Captain Pinkfin on its own, and auto-answers the Fishing Math Game.",
   "environment": "client",
