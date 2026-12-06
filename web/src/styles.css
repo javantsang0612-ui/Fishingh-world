@@ -1,0 +1,134 @@
+@import "tailwindcss";
+
+/*
+ * Design tokens. The dashboard is dark only: a near-black page, charcoal cards, thin borders and
+ * one emerald accent. Text always wears a text token; colour on a mark or a dot carries meaning,
+ * never the text beside it.
+ */
+@theme {
+  --color-page: #0a0c0e;
+  --color-card: #111417;
+  --color-raised: #171b1f;
+  --color-hover: #1c2126;
+  --color-line: #20262b;
+  --color-line-strong: #2d353c;
+
+  --color-fg: #e9ecee;
+  --color-fg-2: #a1aab2;
+  --color-fg-3: #6c757d;
+
+  --color-accent: #1fc59a;
+  --color-accent-hover: #3bd3ab;
+  --color-accent-ink: #04150f;
+  --color-accent-soft: #0f2a23;
+
+  /* Status: reserved for state, always shown with a label. */
+  --color-good: #2ebd4e;
+  --color-warning: #fbb315;
+  --color-serious: #f18a59;
+  --color-critical: #e5484d;
+  --color-info: #338ced;
+
+  /* Chart series, in fixed order (validated for colour-blind separation on the card surface). */
+  --color-series-1: #00a888;
+  --color-series-2: #e76624;
+  --color-series-3: #338ced;
+  --color-series-4: #d28e05;
+  --color-series-5: #e24d8b;
+
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "Roboto Mono", Menlo, Consolas, monospace;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+
+  --animate-fade-in: fade-in 160ms ease-out;
+  --animate-rise: rise 180ms ease-out;
+  --animate-pulse-dot: pulse-dot 2s ease-in-out infinite;
+
+  @keyframes fade-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  @keyframes rise {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes pulse-dot {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.35; }
+  }
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+    background: var(--color-page);
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    background: var(--color-page);
+    color: var(--color-fg);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+  ::selection {
+    background: color-mix(in srgb, var(--color-accent) 35%, transparent);
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+  button, [role="button"], a, summary, label[for] {
+    -webkit-tap-highlight-color: transparent;
+  }
+  button:not(:disabled), [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+  input, select, textarea, button {
+    font: inherit;
+    color: inherit;
+  }
+  /* Phones zoom into a field whose text is under 16px; keep them from doing so. */
+  @media (max-width: 767px) {
+    input, select, textarea { font-size: 16px; }
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-line-strong) transparent;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 1ms !important;
+      transition-duration: 1ms !important;
+    }
+  }
+}
+
+@utility num {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1, "cv11" 1;
+}
+
+@utility label-caps {
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-fg-3);
+}
+
+@utility safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Recharts draws focus rings on the plot when it is clicked; the tooltip already shows the point. */
+.recharts-wrapper:focus, .recharts-surface:focus, .recharts-wrapper *:focus {
+  outline: none;
+}
