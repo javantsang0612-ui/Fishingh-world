@@ -41,6 +41,25 @@ final class ShoreSpotFinder {
    private ShoreSpotFinder() {
    }
 
+   /** Up to this far (blocks) from where the search starts, farther counts as quieter. */
+   static final double QUIET_FAR = 40.0;
+   /** Other players closer than this to a spot (blocks) make it less quiet, the closer the more. */
+   static final double QUIET_CROWD = 32.0;
+
+   /**
+    * Starts a search for a quiet spot from where the player stands: away from the landing (where
+    * players arrive) and from the other players around, within a longer walk. Run it with {@link Search#step}.
+    */
+   static Search searchQuiet(ClientLevel level, LocalPlayer player) {
+      List<Vec3> others = new java.util.ArrayList<>();
+      for (net.minecraft.world.entity.player.Player other : level.players()) {
+         if (other != player && !other.isSpectator()) {
+            others.add(other.position());
+         }
+      }
+      return new Search(new IslandTerrain(level, player, WalkPath.ground(level, player)), player.position(), player.getEyeHeight(), false, others);
+   }
+
    /** Starts a search from where the player stands. Run it with {@link Search#step}. */
    static Search search(ClientLevel level, LocalPlayer player) {
       return new Search(new IslandTerrain(level, player, WalkPath.ground(level, player)), player.position(), player.getEyeHeight());
@@ -185,6 +204,9 @@ final class ShoreSpotFinder {
       private final double eyeHeight;
       private final WalkPath.Flood flood;
       private final boolean intoWater;
+      /** Quiet mode: other players' positions (null: the nearest spot wins, as before). */
+      private final List<Vec3> others;
+      private final Vec3 from;
       private Spot best;
       private WalkPath.Visit bestVisit;
       private double bestScore = Double.POSITIVE_INFINITY;
@@ -196,6 +218,13 @@ final class ShoreSpotFinder {
 
       /** With {@code intoWater}, looks for where to walk into the water instead of where to fish from the shore. */
       Search(Terrain terrain, Vec3 from, double eyeHeight, boolean intoWater) {
+         this(terrain, from, eyeHeight, intoWater, null);
+      }
+
+      /** With {@code others} (other players' positions), looks for a quiet spot instead of the nearest one. */
+      Search(Terrain terrain, Vec3 from, double eyeHeight, boolean intoWater, List<Vec3> others) {
+         this.others = others;
+         this.from = from;
          this.terrain = terrain;
          this.eyeHeight = eyeHeight;
          this.intoWater = intoWater;
@@ -206,7 +235,10 @@ final class ShoreSpotFinder {
       boolean step(int budget) {
          for (int i = 0; i < budget && !this.done; i++) {
             WalkPath.Visit visit = this.flood.next();
-            if (visit == null || visit.cost() - (this.intoWater ? VOID_DROP_BONUS : 0.0) > this.bestScore) {
+            // The lowest score a spot this far along could still get: stop once that cannot beat the best.
+            double floor = this.others != null ? visit == null ? 0.0 : visit.cost() * 0.3 - QUIET_FAR
+               : visit == null ? 0.0 : visit.cost() - (this.intoWater ? VOID_DROP_BONUS : 0.0);
+            if (visit == null || floor > this.bestScore) {
                this.done = true;
                break;
             }
@@ -226,7 +258,7 @@ final class ShoreSpotFinder {
             if (spot == null) {
                continue;
             }
-            double score = visit.cost() + Math.abs(spot.pitch() - 44.0F) * 0.12;
+            double score = this.others != null ? this.quietScore(visit, spot) : visit.cost() + Math.abs(spot.pitch() - 44.0F) * 0.12;
             if (score < this.bestScore) {
                this.bestScore = score;
                this.best = spot;
@@ -234,6 +266,23 @@ final class ShoreSpotFinder {
             }
          }
          return this.done;
+      }
+
+      /**
+       * Lower is better: a longer walk costs a little, being farther from the landing (up to
+       * {@link #QUIET_FAR}) helps, and every other player near the spot costs more the closer they are.
+       */
+      private double quietScore(WalkPath.Visit visit, Spot spot) {
+         Vec3 feet = visit.node().center();
+         double away = Math.min(QUIET_FAR, Math.hypot(feet.x - this.from.x, feet.z - this.from.z));
+         double crowd = 0.0;
+         for (Vec3 other : this.others) {
+            double d = Math.hypot(feet.x - other.x, feet.z - other.z);
+            if (d < QUIET_CROWD) {
+               crowd += QUIET_CROWD - d;
+            }
+         }
+         return visit.cost() * 0.3 - away + crowd * 1.5 + Math.abs(spot.pitch() - 44.0F) * 0.12;
       }
 
       /** The chosen spot and the route to it, or null when there is no fishing spot in range. */

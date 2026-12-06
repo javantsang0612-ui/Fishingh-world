@@ -454,8 +454,9 @@ final class Crate {
    }
 
    /**
-    * The cast to make at a crate built of blocks: at its bars or chains nearest the player first,
-    * then at its boxes, then at the rest of it. Each cast is followed through the air and taken
+    * The cast to make at a crate built of blocks: at its middle bars or chains first (the middle
+    * chain is the one that goes last, so hits there count most reliably; then the bars nearest
+    * the middle), then at its boxes, then at the rest of it. Each cast is followed through the air and taken
     * only if what it runs into is the crate. Blocks in {@code skip} (aimed at before, and missed)
     * are left out. Null when no cast from here reaches the crate.
     */
@@ -470,10 +471,41 @@ final class Crate {
                some.add(part);
             }
          }
-         some.sort((a, b) -> Double.compare(Vec3.atCenterOf(a).distanceToSqr(eye), Vec3.atCenterOf(b).distanceToSqr(eye)));
+         if (wanted == PART_BARS && !some.isEmpty()) {
+            Vec3 middle = middleOf(crate.bars().isEmpty() ? some : crate.bars());
+            some.sort((a, b) -> {
+               int c = Double.compare(sideways(a, middle), sideways(b, middle));
+               if (c != 0) {
+                  return c;
+               }
+               c = Double.compare(Math.abs(a.getY() + 0.5 - middle.y), Math.abs(b.getY() + 0.5 - middle.y));
+               return c != 0 ? c : Double.compare(Vec3.atCenterOf(a).distanceToSqr(eye), Vec3.atCenterOf(b).distanceToSqr(eye));
+            });
+         } else {
+            some.sort((a, b) -> Double.compare(Vec3.atCenterOf(a).distanceToSqr(eye), Vec3.atCenterOf(b).distanceToSqr(eye)));
+         }
          order.addAll(some.subList(0, Math.min(some.size(), 24)));
       }
       Map<Double, double[]> reaches = new HashMap<>();
+      // First a throw that really lands on the middle chain (a side chain in the way does not count).
+      if (!crate.bars().isEmpty()) {
+         Vec3 middle = middleOf(crate.bars());
+         double nearest = Double.POSITIVE_INFINITY;
+         for (BlockPos bar : crate.bars()) {
+            nearest = Math.min(nearest, sideways(bar, middle));
+         }
+         for (BlockPos block : order) {
+            if (!crate.bars().contains(block) || sideways(block, middle) > nearest) {
+               continue;
+            }
+            for (Aim aim : aims(feet, eyeHeight, Vec3.atCenterOf(block), reaches)) {
+               BlockPos hit = flight.hit(aim.yaw(), aim.pitch());
+               if (hit != null && crate.bars().contains(hit) && sideways(hit, middle) <= nearest) {
+                  return new Shot(aim, block, hit);
+               }
+            }
+         }
+      }
       for (BlockPos block : order) {
          Vec3 point = Vec3.atCenterOf(block);
          for (Aim aim : aims(feet, eyeHeight, point, reaches)) {
@@ -484,6 +516,27 @@ final class Crate {
          }
       }
       return null;
+   }
+
+   /** The middle of some blocks (the average of their centres). */
+   static Vec3 middleOf(java.util.Collection<BlockPos> blocks) {
+      double x = 0.0;
+      double y = 0.0;
+      double z = 0.0;
+      for (BlockPos b : blocks) {
+         x += b.getX() + 0.5;
+         y += b.getY() + 0.5;
+         z += b.getZ() + 0.5;
+      }
+      int n = Math.max(1, blocks.size());
+      return new Vec3(x / n, y / n, z / n);
+   }
+
+   /** Distance sideways (ignoring height) from a block's centre to a point, rounded to a quarter block so equal columns tie. */
+   private static double sideways(BlockPos block, Vec3 point) {
+      double dx = block.getX() + 0.5 - point.x;
+      double dz = block.getZ() + 0.5 - point.z;
+      return Math.round(Math.sqrt(dx * dx + dz * dz) * 4.0) / 4.0;
    }
 
    /** Follows a cast from the player through the world, the way the game moves a bobber. */

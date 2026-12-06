@@ -277,6 +277,22 @@ public class OfflineTests {
          check("route is short (nearest shore)", length(plan.path()) < 9.0, true);
          System.out.println("     spot " + feet + " yaw " + plan.spot().yaw() + " pitch " + plan.spot().pitch() + ", " + search.looked() + " spots looked at over " + (ticks + 1) + " ticks, " + searchMs + " ms");
       }
+      // --- Quiet spot: away from the landing and from a player standing there.
+      ShoreSpotFinder.Search quiet = new ShoreSpotFinder.Search(new FakeTerrain(new FakeGround()), new Vec3(5.5, 64, 5.5), 1.62, false,
+         List.of(new Vec3(6.0, 64, 6.0), new Vec3(9.0, 64, 4.0)));
+      while (!quiet.step(900)) { }
+      ShoreSpotFinder.Plan quietPlan = quiet.result();
+      check("quiet spot found", quietPlan != null, true);
+      if (quietPlan != null) {
+         Vec3 qf = quietPlan.spot().feet();
+         int qx = Mth.floor(qf.x), qz = Mth.floor(qf.z);
+         boolean byPond = island.g.pond(qx + 1, qz) || island.g.pond(qx - 1, qz) || island.g.pond(qx, qz + 1) || island.g.pond(qx, qz - 1);
+         check("quiet spot is still at the pond's edge", byPond, true);
+         check("quiet spot is well away from the landing (> 12 blocks)", Math.hypot(qf.x - 5.5, qf.z - 5.5) > 12.0, true);
+         check("quiet spot is well away from the other players (> 12 blocks)", Math.hypot(qf.x - 6.0, qf.z - 6.0) > 12.0 && Math.hypot(qf.x - 9.0, qf.z - 4.0) > 12.0, true);
+         check("quiet route ends on the spot", quietPlan.path().getLast().distanceTo(qf) < 0.05, true);
+         System.out.println("     quiet spot " + qf + ", " + quiet.looked() + " spots looked at");
+      }
       // --- Void island: walk off the edge into the water below, even past a nearer pond.
       FakeGround cliffGround = new FakeGround() {
          @Override double top(int x, int z) { return z >= 50 ? Double.NaN : super.top(x, z); }
@@ -452,6 +468,30 @@ public class OfflineTests {
          java.util.Set<net.minecraft.core.BlockPos> skip = new java.util.HashSet<>(java.util.List.of(shot.block()));
          Crate.Shot second = Crate.shot(crate, feet, 1.62, flight, skip, world);
          check("after a miss another part of the crate is aimed at", second != null && !second.block().equals(shot.block()) && crate.all().contains(second.hit()), true);
+      }
+      // A crate held by three chains (left, middle, right): the middle one goes last, so it is aimed at first.
+      Crate.Parts chained = (x, y, z) -> {
+         int dx = x - 12;
+         if (Math.abs(dx) <= 2 && Math.abs(z) <= 2 && y >= 63 && y <= 66) {
+            return Math.abs(dx) == 2 || Math.abs(z) == 2 || y == 66 || y == 63 ? Crate.PART_BODY : Crate.PART_NONE;
+         }
+         return (dx == -2 || dx == 0 || dx == 2) && z == 0 && (y == 67 || y == 68) ? Crate.PART_BARS : Crate.PART_NONE;
+      };
+      Crate.Structure three = Crate.structure(chained, label, 10, 16, 6, 6.0, 0);
+      check("three chains: the crate is found with its chains", three != null && three.bars().size() == 6, true);
+      if (three != null) {
+         java.util.function.Predicate<net.minecraft.core.BlockPos> solid3 = at -> chained.kind(at.getX(), at.getY(), at.getZ()) != 0;
+         // From an angle, where the left chain is nearer but the middle one can be hit.
+         Vec3 angled = new Vec3(6.5, 64.0, 6.5);
+         Crate.Shot middle = Crate.shot(three, angled, 1.62, (yaw, pitch) -> flyVanilla(angled, 1.62, yaw, pitch, solid3), new java.util.HashSet<>(), chained);
+         check("three chains: aimed at the middle chain, not the nearer side one", middle != null && middle.block().getX() == 12 && middle.block().getZ() == 0, true);
+         check("three chains: the cast lands on the middle chain itself", middle != null && middle.hit().getX() == 12 && middle.hit().getZ() == 0, true);
+         if (middle != null) {
+            System.out.println("     middle chain: aimed at " + middle.block().toShortString() + ", runs into " + middle.hit().toShortString());
+         }
+         // Straight in line with the row, the side chain hides the middle one: still a cast that runs into the crate.
+         Crate.Shot inLine = Crate.shot(three, feet, 1.62, (yaw, pitch) -> flyVanilla(feet, 1.62, yaw, pitch, solid3), new java.util.HashSet<>(), chained);
+         check("three chains in line: still a cast that runs into the crate", inLine != null && three.all().contains(inLine.hit()), true);
       }
       check("a bobber lying against the crate touches it", crate.touches(new Vec3(9.9, 64.5, 0.5)), true);
       check("a bobber in the water three blocks away does not", crate.touches(new Vec3(6.5, 62.9, 0.5)), false);

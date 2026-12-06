@@ -74,6 +74,8 @@ public final class AutoFishClient implements ClientModInitializer {
    private static final AutoFishClient SESSION = new AutoFishClient();
    /** Go and sell once this many inventory slots or fewer are free. */
    private static final int SELL_AT_FREE_SLOTS = 8;
+   /** The junk goes into /trash from this many free slots on, before selling starts at {@link #SELL_AT_FREE_SLOTS}. */
+   private static final int TRASH_AT_FREE_SLOTS = 10;
    /**
     * With an inventory so full of other things that few fish fit in it, a trip at that point would
     * be made for a handful of fish, over and over: then wait for this many fish, or this few free slots.
@@ -126,8 +128,11 @@ public final class AutoFishClient implements ClientModInitializer {
    private static final int CRATE_MAX_TICKS = 20 * 50;
    private static final int FRENZY_RECAST_MIN_TICKS = 2;
    private static final int FRENZY_RECAST_MAX_TICKS = 3;
-   /** During a frenzy, reel in this long after the bobber lands even if no bite was signalled. */
-   private static final int FRENZY_REEL_AFTER_TICKS = 6;
+   /**
+    * During a frenzy the bobber only has to touch the water: reel in one tick (0.05 s) after it
+    * first does, even if no bite was signalled.
+    */
+   private static final int FRENZY_REEL_AFTER_TICKS = 2;
    /** A frenzy is treated as over after this long without a catch. */
    private static final int FRENZY_NO_CATCH_TICKS = 100;
    /**
@@ -1155,7 +1160,9 @@ public final class AutoFishClient implements ClientModInitializer {
       }
       // During a frenzy keep fishing until the inventory is completely full.
       int fishToSell = lowSpace ? this.countFish(false) : 0;
-      boolean sell = fishToSell > 0 && (!this.frenzyActive || full)
+      // Junk first, then selling: while there is junk to put in /trash, no sale starts.
+      boolean trash = this.freeSlots() <= TRASH_AT_FREE_SLOTS && (!this.frenzyActive || full) && this.trashDue();
+      boolean sell = !trash && fishToSell > 0 && (!this.frenzyActive || full)
          && (fishToSell >= WORTH_SELLING_FISH || this.freeSlots() <= SELL_ANYWAY_AT_FREE_SLOTS);
       if (hook != null && hook == this.reeledBobber) {
          // The server has not taken the bobber back yet (lag): give it up to two seconds in all.
@@ -1165,9 +1172,9 @@ public final class AutoFishClient implements ClientModInitializer {
       } else if (hook == null) {
          this.reeledBobber = null;
          this.splashedBobber = null;
-         // With little space left, the junk goes into /trash first (never thrown into the water);
-         // whatever fish remain are sold. Not during a frenzy, which keeps casting until the inventory is full.
-         if (lowSpace && (!this.frenzyActive || full) && this.trashDue()) {
+         // From 10 free slots the junk goes into /trash (never thrown into the water); at 8 the fish
+         // that remain are sold. Not during a frenzy, which keeps casting until the inventory is full.
+         if (trash) {
             this.startTrash(mc);
          } else if (sell) {
             CloudBridge.onAutoSell(this.freeSlots(), fishToSell);
@@ -1181,7 +1188,7 @@ public final class AutoFishClient implements ClientModInitializer {
             this.delay = 20;
             this.dryTicks = 0;
          }
-      } else if (sell || full) {
+      } else if (sell || full || trash && lowSpace) {
          this.reel(mc, hand, hook);
       } else if (hook.level().getFluidState(hook.blockPosition()).is(FluidTags.WATER)) {
          this.dryTicks = 0;
@@ -2010,7 +2017,7 @@ public final class AutoFishClient implements ClientModInitializer {
             if (hook == null) {
                this.crateState = 0;
                this.crateWait = 0;
-               this.delay = Human.reaction(3, 6);
+               this.delay = Human.reaction(2, 5);
             } else if (++this.crateWait > 40) {
                this.finishCrate(mc, "Crate skipped: the bobber would not come back.", 20 * 30);
             }
@@ -2124,7 +2131,7 @@ public final class AutoFishClient implements ClientModInitializer {
                }
                this.crateState = 3;
                this.crateWait = 0;
-               this.delay = hooked ? Human.reaction(2, 4) : Human.reaction(3, 6);
+               this.delay = hooked ? Human.reaction(1, 3) : Human.reaction(2, 5);
             }
          }
          case 3 -> {
@@ -2135,7 +2142,7 @@ public final class AutoFishClient implements ClientModInitializer {
             } else if (hook == null) {
                this.crateState = 0;
                this.crateWait = 0;
-               this.delay = Human.reaction(4, 8);
+               this.delay = Human.reaction(3, 6);
             } else if (++this.crateWait > 40) {
                this.finishCrate(mc, "Crate skipped: the bobber would not come back.", 20 * 30);
             }
@@ -3441,7 +3448,8 @@ public final class AutoFishClient implements ClientModInitializer {
       }
       if (this.shoreSearch == null) {
          // The search also finds the spot you are standing on, if that is the best one.
-         this.shoreSearch = voidHere ? ShoreSpotFinder.searchWaterEntry(mc.level, this.player) : ShoreSpotFinder.search(mc.level, this.player);
+         // Every island but the void one: a quiet spot away from the landing and from other players.
+         this.shoreSearch = voidHere ? ShoreSpotFinder.searchWaterEntry(mc.level, this.player) : ShoreSpotFinder.searchQuiet(mc.level, this.player);
          return;
       }
       if (!this.shoreSearch.step(SHORE_SEARCH_BUDGET)) {
