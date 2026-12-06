@@ -78,11 +78,11 @@ export function formatDuration(seconds: number | null | undefined): string {
   const s = Math.floor(seconds);
   if (s < 60) return `${s}s`;
   const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ${String(s % 60).padStart(2, "0")}s`;
+  if (m < 60) return s % 60 === 0 ? `${m}m` : `${m}m ${String(s % 60).padStart(2, "0")}s`;
   const h = Math.floor(m / 60);
-  if (h < 24) return `${h}h ${String(m % 60).padStart(2, "0")}m`;
+  if (h < 24) return m % 60 === 0 ? `${h}h` : `${h}h ${String(m % 60).padStart(2, "0")}m`;
   const d = Math.floor(h / 24);
-  return `${d}d ${h % 24}h`;
+  return h % 24 === 0 ? `${d}d` : `${d}d ${h % 24}h`;
 }
 
 /** How long ago a moment was, in words: "just now", "45s ago", "12 min ago", "3 h ago", "2 d ago". */
@@ -98,26 +98,58 @@ export function timeAgo(atMs: number | null | undefined, nowMs: number): string 
   return `${Math.floor(h / 24)} d ago`;
 }
 
-const TIME = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
-const TIME_SECONDS = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-const DAY = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
-const DAY_TIME = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-const FULL = new Intl.DateTimeFormat(undefined, {
-  year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit",
-});
+type Formats = { time: Intl.DateTimeFormat; timeSec: Intl.DateTimeFormat; day: Intl.DateTimeFormat; dayTime: Intl.DateTimeFormat; full: Intl.DateTimeFormat; date: Intl.DateTimeFormat };
 
-/** Times arrive as UTC milliseconds and are shown in the viewer's own time zone. */
+function makeFormats(timeZone: string | undefined): Formats {
+  const make = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(undefined, { ...o, timeZone });
+  return {
+    time: make({ hour: "2-digit", minute: "2-digit" }),
+    timeSec: make({ hour: "2-digit", minute: "2-digit", second: "2-digit" }),
+    day: make({ month: "short", day: "numeric" }),
+    dayTime: make({ month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }),
+    full: make({ year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" }),
+    date: make({ weekday: "short", year: "numeric", month: "short", day: "numeric" }),
+  };
+}
+
+let zone: string | undefined;
+let formats = makeFormats(undefined);
+
+/**
+ * The zone times are shown in: the one chosen in the settings, or the browser's own. Times
+ * arrive as UTC milliseconds; only the display uses a zone.
+ */
+export function setDisplayZone(timeZone: string | null): void {
+  const next = timeZone && timeZone !== "browser" ? timeZone : undefined;
+  if (next === zone) return;
+  try {
+    formats = makeFormats(next);
+    zone = next;
+  } catch {
+    formats = makeFormats(undefined);
+    zone = undefined;
+  }
+}
+
+/** The zone the backend should cut days in: the display zone. */
+export function displayZone(): string {
+  return zone ?? localTimeZone();
+}
+
 export function formatTime(ms: number, seconds = false): string {
-  return (seconds ? TIME_SECONDS : TIME).format(new Date(ms));
+  return (seconds ? formats.timeSec : formats.time).format(new Date(ms));
 }
 export function formatDay(ms: number): string {
-  return DAY.format(new Date(ms));
+  return formats.day.format(new Date(ms));
 }
 export function formatDayTime(ms: number): string {
-  return DAY_TIME.format(new Date(ms));
+  return formats.dayTime.format(new Date(ms));
 }
 export function formatFull(ms: number): string {
-  return FULL.format(new Date(ms));
+  return formats.full.format(new Date(ms));
+}
+export function formatDate(ms: number): string {
+  return formats.date.format(new Date(ms));
 }
 
 /** The viewer's time zone, for labels and for asking the backend for local days. */

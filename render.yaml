@@ -1,0 +1,23 @@
+# Render blueprint: the backend and website as one free web service.
+#
+# The database is not created here on purpose: Render's free Postgres is deleted after 30 days.
+# Create a free Postgres elsewhere (see the README, "Hosting") and paste its connection string
+# into DATABASE_URL when Render asks for it.
+
+services:
+  - type: web
+    name: world-autofish
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: SETUP_TOKEN
+        generateValue: true
+      - key: TRUST_PROXY
+        value: "1"
+      - key: PUBLIC_ORIGIN
+        sync: false

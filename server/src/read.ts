@@ -16,6 +16,7 @@ import {
 import {
   boundaries,
   emptyTotals,
+  firstDataAt,
   periodTotals,
   pickBucket,
   series,
@@ -60,6 +61,18 @@ export function timeParam(q: Query, name: string, def: number | null): number | 
     throw new HttpError(400, `${name} must be a time in milliseconds since 1970 (UTC).`);
   }
   return Number(v);
+}
+
+/**
+ * The start of a range: a time, or "first" for the first sample the device has (the "all time"
+ * range), falling back to `fallback` when it has none yet.
+ */
+export async function fromParam(ctx: Ctx, q: Query, deviceId: string | null, fallback: number): Promise<number> {
+  if (q.from === 'first') {
+    const first = deviceId ? await firstDataAt(ctx, deviceId) : null;
+    return first ?? fallback;
+  }
+  return timeParam(q, 'from', fallback);
 }
 
 export function listParam(q: Query, name: string, allowed?: readonly string[]): string[] | null {
@@ -370,7 +383,7 @@ export function registerReadRoutes(app: FastifyInstance, ctx: Ctx): void {
     const device = await resolveDevice(ctx, userId, q.deviceId);
     const tz = await ctx.settings.timezoneFor(userId, q.tz);
     const to = timeParam(q, 'to', ctx.now());
-    const from = timeParam(q, 'from', to - DAY);
+    const from = await fromParam(ctx, q, device?.id ?? null, to - DAY);
     if (!(to > from)) throw new HttpError(400, 'to must be later than from.');
     const bucket = bucketParam(q, from, to);
     const { tokenRate } = await ctx.settings.get(userId);
@@ -391,7 +404,7 @@ export function registerReadRoutes(app: FastifyInstance, ctx: Ctx): void {
     const device = await resolveDevice(ctx, userId, q.deviceId);
     const tz = await ctx.settings.timezoneFor(userId, q.tz);
     const to = timeParam(q, 'to', ctx.now());
-    const from = timeParam(q, 'from', to - DAY);
+    const from = await fromParam(ctx, q, device?.id ?? null, to - DAY);
     const { tokenRate } = await ctx.settings.get(userId);
     const s = await summary(ctx, device?.id ?? NO_DEVICE, from, to, tz, tokenRate);
     return { deviceId: device?.id ?? null, from, to, tz, tokenRate, ...s };

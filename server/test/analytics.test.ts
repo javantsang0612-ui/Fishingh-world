@@ -282,6 +282,19 @@ describe('series', () => {
   });
 });
 
+describe('all time', () => {
+  it('starts "from=first" at the first sample of the device', async () => {
+    const res = await owner.get(`/api/analytics/summary?deviceId=${A.creds.deviceId}&from=first&to=${NOW}&tz=UTC`);
+    assert.equal(res.status, 200);
+    assert.equal(res.body.from, utc('2026-03-09 22:30'));
+    assert.equal(res.body.totals.money, '3500');
+    const s = await series(A, `from=first&to=${NOW}&bucket=auto&tz=UTC`);
+    assert.equal(s.status, 200);
+    assert.equal(s.body.from, utc('2026-03-09 22:30'));
+    assert.equal(s.body.points.reduce((a: number, p: any) => a + Number(p.money), 0), 3500);
+  });
+});
+
 describe('summary', () => {
   const from = utc('2026-03-09 22:00');
   const to = utc('2026-03-10 13:00');

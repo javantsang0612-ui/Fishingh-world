@@ -6,7 +6,7 @@ import type { Ctx } from './context.js';
 import { authOf, requireAuth } from './auth.js';
 import { resolveDevice } from './devices.js';
 import { firstDataAt, series } from './analytics.js';
-import { bucketParam, NO_DEVICE, queryActivity, querySessions, timeParam } from './read.js';
+import { bucketParam, fromParam, NO_DEVICE, queryActivity, querySessions, timeParam } from './read.js';
 import { HttpError, isoTime } from './util.js';
 
 const DAY = 86_400_000;
@@ -60,7 +60,7 @@ export function registerExportRoutes(app: FastifyInstance, ctx: Ctx): void {
     const device = await resolveDevice(ctx, userId, q.deviceId);
     const tz = await ctx.settings.timezoneFor(userId, q.tz);
     const to = timeParam(q, 'to', ctx.now());
-    const from = timeParam(q, 'from', to - DAY);
+    const from = await fromParam(ctx, q, device?.id ?? null, to - DAY);
     if (!(to > from)) throw new HttpError(400, 'to must be later than from.');
     const bucket = bucketParam(q, from, to);
     const points = await series(ctx, { deviceId: device?.id ?? NO_DEVICE, from, to, bucket, tz });

@@ -56,6 +56,8 @@ describe("times", () => {
     expect(formatDuration(3 * 3600 + 7 * 60)).toBe("3h 07m");
     expect(formatDuration(2 * 86400 + 4 * 3600)).toBe("2d 4h");
     expect(formatDuration(null)).toBe("–");
+    expect(formatDuration(1200)).toBe("20m");
+    expect(formatDuration(7200)).toBe("2h");
   });
   it("says how long ago", () => {
     const now = 1_800_000_000_000;

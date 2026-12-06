@@ -85,7 +85,11 @@ describe('commands', () => {
     const failed = await waitStatus(dev, resume.body.command.id, 'failed');
     assert.equal(failed.message, 'Not paused.');
     assert.equal(failed.seq, 2);
-    const lines = (await owner.get(`/api/activity?deviceId=${dev.creds.deviceId}&kinds=command`)).body.items.filter((i: any) => i.source === 'server');
+    // The activity line is written just after the status: wait for it rather than race it.
+    const lines = await waitFor(async () => {
+      const items = (await owner.get(`/api/activity?deviceId=${dev.creds.deviceId}&kinds=command`)).body.items.filter((i: any) => i.source === 'server');
+      return items.length === 2 ? items : null;
+    }, 'second command activity line');
     assert.equal(lines.length, 2);
     assert.equal(lines[0].text, 'Remote command resume failed: Not paused.');
     assert.equal(lines[0].level, 'warn');

@@ -9,11 +9,13 @@ export interface CardProps {
   actions?: ReactNode;
   children?: ReactNode;
   className?: string;
+  /** Classes for the body under the header, e.g. to let a list fill the card. */
+  bodyClassName?: string;
   /** No inner padding, for tables and lists that run edge to edge. */
   flush?: boolean;
 }
 
-export function Card({ title, hint, actions, children, className, flush = false }: CardProps) {
+export function Card({ title, hint, actions, children, className, bodyClassName, flush = false }: CardProps) {
   const header = title !== undefined || actions !== undefined;
   return (
     <section className={cn("rounded-lg border border-line bg-card min-w-0", className)}>
@@ -26,7 +28,7 @@ export function Card({ title, hint, actions, children, className, flush = false 
           {actions !== undefined && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
         </header>
       )}
-      <div className={flush ? "" : "p-4"}>{children}</div>
+      <div className={cn(flush ? "" : "p-4", bodyClassName)}>{children}</div>
     </section>
   );
 }

@@ -1,0 +1,41 @@
+# The whole backend on one machine: the service and its database.
+#
+#   cp .env.example .env      # then set SETUP_TOKEN and POSTGRES_PASSWORD
+#   docker compose up -d --build
+#
+# Put a reverse proxy that speaks HTTPS in front of port 8080 (Caddy, nginx, a Cloudflare Tunnel)
+# and set PUBLIC_ORIGIN to the https:// address people will open.
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: autofish
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: autofish
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U autofish -d autofish"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://autofish:${POSTGRES_PASSWORD}@db:5432/autofish
+      DATABASE_SSL: disable
+      SETUP_TOKEN: ${SETUP_TOKEN:?set SETUP_TOKEN in .env}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
+      TRUST_PROXY: ${TRUST_PROXY:-1}
+    ports:
+      - "127.0.0.1:8080:8080"
+
+volumes:
+  dbdata:
