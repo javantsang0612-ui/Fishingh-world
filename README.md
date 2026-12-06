@@ -261,6 +261,25 @@ or with no pairing, the mod makes no network connections at all.
 
 All keys can be changed in Minecraft's **Controls** menu under *World Autofish*.
 
+### While it runs
+
+- **Auto-reply.** While autofishing or mining, a private message (`[MSG] Name → You » …`, with
+  or without a rank) gets a short "busy fishing" answer with `/r`, and a public line that says
+  your name gets one with `/msg`. Answers go out 4–8 seconds later, at most one per person a
+  minute and six a minute in all. Switch it in F12.
+- **Breaks.** After two hours of fishing it stops for 30 minutes, then goes back with
+  `/fishing` and carries on. F8 during a break cancels it. Switch it in F12.
+- **Stop after / Stop at.** In F12: stop after a set time (30 min to 12 h), at a clock time, or
+  both, whichever comes first. These count the whole run, breaks included, and never start
+  anything by themselves.
+- **Temporary multipliers.** An x3 temporary multiplier from the inventory is used each time
+  fishing starts, and every 30 minutes more are used until the server says the maximum is reached.
+- **Junk.** When space runs low, junk goes into `/trash` (moved into the menu, which is then
+  closed). Nothing is thrown on the ground or into the water.
+- **Coal mining (F7).** Mines visible coal first, digs through stone and cobblestone to buried
+  coal, and falls back to stone and cobblestone when there is no coal. An upward server teleport
+  (a mine reset) clears its plan and it starts again by itself.
+
 ### Earnings
 
 Earnings come from the scoreboard sidebar by default. The mod looks for the money and token
@@ -326,7 +345,7 @@ Use the mod only where the server's rules allow automation.
 | --- | --- | --- |
 | Backend | `cd server && npm test` | 115 tests against a real PostgreSQL (`TEST_DATABASE_URL`, default `postgres://autofish:autofish@127.0.0.1:5432/autofish_dev`): auth and lockouts, origin checks, pairing and revocation, ingest without double counting, sessions, analytics and time zones, commands, chat, screenshots, CSV, both WebSockets |
 | Website | `cd web && npm test` | 28 tests: formatting, decimal maths, time-zone conversion, the live store's reconnects and command merging, chat merging, per-hour scaling |
-| Mod | `mod/build.sh <classes dir> <test dir>` | the offline routine tests, 211 checks of the game glue's plain-Java parts, 559 checks of the cloud package (pairing, queueing, reconnects, replays, earnings parsing, JPEG encoding), and a check that the cloud package imports no game classes |
+| Mod | `mod/build.sh <classes dir> <test dir>` | the offline routine tests, 211 checks of the game glue's plain-Java parts, 335 checks of the F7 miner in an offline mine simulator against a frozen copy of the 1.14.3 miner, 62 auto-reply and 45 schedule checks, 559 checks of the cloud package (pairing, queueing, reconnects, replays, earnings parsing, JPEG encoding), and a check that the cloud package imports no game classes |
 | Mod ↔ backend, end to end | see the comment at the top of `mod/tests/io/github/worldautofish/cloud/EndToEnd.java` | 187 checks: the mod's real networking code against a running backend: pairing, state, events, resends after lost acks and crashes, offline queueing, commands through every status, screenshot upload, settings push, revocation |
 
 The dashboard's flows (sign-in, commands through every status, chat, screenshots, settings,

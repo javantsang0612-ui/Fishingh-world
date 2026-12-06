@@ -25,6 +25,8 @@ if [ -n "$tout" ]; then
   "$jdk/java" -Dmod.src="$here/src" -cp "$tout:$out:$cp" io.github.worldautofish.GlueTests 2>&1 | grep -v '^Picked up' | grep -v '^PASS' | tail -40
   # The F7 miner in the offline mine simulator: simulator checks, then the baseline (1.14.3) and current miner in every scenario.
   "$jdk/java" -cp "$tout:$out:$cp" io.github.worldautofish.mine.MineTests 2>&1 | grep -v '^Picked up\|^WARNING' | grep -v '^PASS' | tail -40
+  "$jdk/java" -cp "$tout:$out:$cp" io.github.worldautofish.AutoReplyTests 2>&1 | grep -v '^Picked up' | tail -15
+  "$jdk/java" -cp "$tout:$out:$cp" io.github.worldautofish.ScheduleTests 2>&1 | grep -v '^Picked up' | tail -15
   # The cloud package runs outside the game, so it must not use the game's classes.
   if grep -rlE '^import (static )?(net\.minecraft|com\.mojang|net\.fabricmc)\.' "$here/src/io/github/worldautofish/cloud"; then
     echo "The cloud package must not import Minecraft, Mojang or Fabric classes"; exit 1

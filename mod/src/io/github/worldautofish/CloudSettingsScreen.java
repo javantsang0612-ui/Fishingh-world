@@ -47,6 +47,9 @@ final class CloudSettingsScreen extends Screen {
       if (this.bridge == null) {
          this.notice = Component.translatable("world_autofish.cloud.unavailable").getString();
          this.noticeBad = true;
+         this.addRenderableWidget(autoReplyButton(left, y + 40, w));
+         this.addScheduleRow(left, y + 64, w);
+         this.addRenderableWidget(breaksButton(left, y + 88, w));
          this.addRenderableWidget(Button.builder(CommonComponents.GUI_DONE, b -> this.onClose()).bounds(left, this.height - 30, w, 20).build());
          return;
       }
@@ -106,8 +109,68 @@ final class CloudSettingsScreen extends Screen {
       y += 24;
       this.addRenderableWidget(Button.builder(Component.translatable("world_autofish.cloud.hud"), b -> this.minecraft.gui.setScreen(new HudEditScreen(this)))
          .bounds(left, y, half, 20).build());
+      this.addRenderableWidget(autoReplyButton(left + half + 4, y, half));
+      y += 24;
+      this.addScheduleRow(left, y, w);
+      y += 24;
+      this.addRenderableWidget(breaksButton(left, y, half));
       this.addRenderableWidget(Button.builder(CommonComponents.GUI_DONE, b -> this.onClose()).bounds(left + half + 4, y, half, 20).build());
       this.refresh();
+   }
+
+   /** "Stop after" (a button that cycles the choices) and "Stop at" (a time box with Set). */
+   private void addScheduleRow(int left, int y, int w) {
+      int half = (w - 4) / 2;
+      this.addRenderableWidget(Button.builder(stopAfterLabel(), b -> {
+         RunSchedule.cycleStopAfter();
+         b.setMessage(stopAfterLabel());
+      }).bounds(left, y, half, 20).build());
+      EditBox at = new EditBox(this.font, left + half + 4, y, half - 44, 20, Component.translatable("world_autofish.schedule.at"));
+      at.setMaxLength(5);
+      at.setValue(RunSchedule.clock(RunSchedule.stopAtMinute()));
+      at.setHint(Component.translatable("world_autofish.schedule.at_hint"));
+      this.addRenderableWidget(at);
+      this.addRenderableWidget(Button.builder(Component.translatable("world_autofish.schedule.set"), b -> {
+         String problem = RunSchedule.setStopAt(at.getValue());
+         if (problem == null) {
+            at.setValue(RunSchedule.clock(RunSchedule.stopAtMinute()));
+            this.say(RunSchedule.stopAtMinute() < 0
+               ? Component.translatable("world_autofish.schedule.at_off").getString()
+               : Component.translatable("world_autofish.schedule.at_saved", RunSchedule.clock(RunSchedule.stopAtMinute())).getString(), false);
+         } else {
+            this.say(problem, true);
+         }
+      }).bounds(left + w - 40, y, 40, 20).build());
+   }
+
+   private static Button breaksButton(int left, int y, int w) {
+      return Button.builder(breaksLabel(), b -> {
+         RunSchedule.toggleBreaks();
+         b.setMessage(breaksLabel());
+      }).bounds(left, y, w, 20).build();
+   }
+
+   private static Component breaksLabel() {
+      return Component.translatable(RunSchedule.breaks() ? "world_autofish.schedule.breaks_on" : "world_autofish.schedule.breaks_off");
+   }
+
+   private static Component stopAfterLabel() {
+      int min = RunSchedule.stopAfterMin();
+      return min <= 0
+         ? Component.translatable("world_autofish.schedule.after_off")
+         : Component.translatable("world_autofish.schedule.after", RunSchedule.duration(min));
+   }
+
+   /** The auto-reply switch: works with or without the website. */
+   private static Button autoReplyButton(int left, int y, int w) {
+      return Button.builder(autoReplyLabel(), b -> {
+         AutoReply.setEnabled(!AutoReply.enabled());
+         b.setMessage(autoReplyLabel());
+      }).bounds(left, y, w, 20).build();
+   }
+
+   private static Component autoReplyLabel() {
+      return Component.translatable(AutoReply.enabled() ? "world_autofish.autoreply.on" : "world_autofish.autoreply.off");
    }
 
    private void pair() {
@@ -201,7 +264,7 @@ final class CloudSettingsScreen extends Screen {
          graphics.text(this.font, this.font.plainSubstrByWidth(paired, w), left, 146, 0xFFAAAAAA);
       }
       if (this.notice != null) {
-         graphics.textWithWordWrap(this.font, Component.literal(this.notice), left, 208, w, this.noticeBad ? 0xFFFF5555 : 0xFF55FF55);
+         graphics.textWithWordWrap(this.font, Component.literal(this.notice), left, this.bridge == null ? 164 : 256, w, this.noticeBad ? 0xFFFF5555 : 0xFF55FF55);
       }
    }
 
