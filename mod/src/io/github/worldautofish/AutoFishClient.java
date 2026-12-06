@@ -131,10 +131,11 @@ public final class AutoFishClient implements ClientModInitializer {
     * after that click (once sneak is released), so it runs for the remaining 92 ticks.
     */
    private static final int FRENZY_MAX_TICKS = 100 - 8;
-   /** Temporary multipliers last an hour: use them again this long after the first one went in. */
-   private static final long MULTIPLIER_INTERVAL_MS = TimeUnit.MINUTES.toMillis(60);
-   /** When none could be used (already at the maximum, or none left), look again after this long. */
-   private static final long MULTIPLIER_RECHECK_MS = TimeUnit.MINUTES.toMillis(10);
+   /**
+    * Temporary multipliers: one is put in each time fishing starts, then every 30 minutes the mod
+    * uses more until the server says the maximum is reached, so one is always running.
+    */
+   private static final long MULTIPLIER_CHECK_MS = TimeUnit.MINUTES.toMillis(30);
    private static final Pattern X3_MULTIPLIER = Pattern.compile("temporarymultiplier\\(?[x*]3(?:\\.0+)?\\)?");
    /** Walk until within this many blocks (sideways) of Captain Pinkfin. */
    private static final double VENDOR_APPROACH_RADIUS = 2.0;
@@ -887,6 +888,8 @@ public final class AutoFishClient implements ClientModInitializer {
       } else if (this.retryAt != 0L) {
          // Waiting to start again by itself: to the player that is still "on".
          this.stopForGood(mc, "Autofishing off.");
+      } else if (this.breakUntil != 0L) {
+         this.stopForGood(mc, "Break cancelled: autofishing stays off. Press F8 to fish now.");
       } else if (this.rodHand() == null) {
          message(mc, "Hold a fishing rod first.");
       } else {
@@ -986,6 +989,8 @@ public final class AutoFishClient implements ClientModInitializer {
       this.clearModeState();
       this.session = true;
       this.retryAt = 0L;
+      // A multiplier goes in as soon as fishing starts (and after every break).
+      this.nextMultiplierAt = 0L;
       this.screenWaitTicks = 0;
       this.leavingWater = false;
       this.sellFromWater = false;
@@ -1396,13 +1401,7 @@ public final class AutoFishClient implements ClientModInitializer {
    private void finishMultipliers(Minecraft mc, boolean menuOpen) {
       this.closeMenu(menuOpen);
       this.player.getInventory().setSelectedSlot(this.multiplierRodSlot);
-      long now = System.currentTimeMillis();
-      if (this.multiplierApplied) {
-         // The first one used this round runs out first: come back just after it does.
-         this.nextMultiplierAt = this.multiplierFirstApplied + MULTIPLIER_INTERVAL_MS + Human.RANDOM.nextInt(60_000);
-      } else {
-         this.nextMultiplierAt = now + MULTIPLIER_RECHECK_MS;
-      }
+      this.nextMultiplierAt = System.currentTimeMillis() + MULTIPLIER_CHECK_MS;
       String result = this.multipliersUsed > 0 ? "Used " + this.multipliersUsed + " x3 multiplier" + (this.multipliersUsed == 1 ? "" : "s") : "No multiplier used";
       String why = this.multiplierMaxed ? " (maximum reached)." : this.countX3Multipliers() == 0 ? " (none left)." : ".";
       message(mc, result + why + " Back to fishing.");
@@ -2899,6 +2898,7 @@ public final class AutoFishClient implements ClientModInitializer {
          this.session = false;
          this.retryAt = 0L;
          this.retries = 0;
+         this.breakUntil = 0L;
       }
       this.screenWaitTicks = 0;
       this.resetCoalMining(mc);
@@ -3797,29 +3797,75 @@ public final class AutoFishClient implements ClientModInitializer {
 
    private long runStartedAt;
    private int runStartMinute;
+   /** When the current stint of fishing began (0: not fishing); breaks come after two hours of it. */
+   private long fishingSince;
+   /** During a break: when fishing starts again (0: no break). */
+   private long breakUntil;
 
-   /** Stops autofishing or mining when the F12 schedule says so (after a time, or at a clock time). */
+   /**
+    * The F12 schedule, checked every tick: breaks (fish two hours, rest 30 minutes, start again) and
+    * the stop times (after a time, or at a clock time), which count the whole run, breaks included.
+    */
    private void checkSchedule(Minecraft mc) {
-      boolean running = this.session || this.phase == AutoFishClient.Phase.MINE_COAL;
       long now = System.currentTimeMillis();
       int minute = java.time.LocalTime.now().toSecondOfDay() / 60;
-      if (!running) {
+      if (this.breakUntil != 0L && (this.session || this.phase != AutoFishClient.Phase.OFF)) {
+         // Something was started by hand (F7, or the dashboard) during the break: the break is over.
+         this.breakUntil = 0L;
+      }
+      boolean onBreak = this.breakUntil != 0L;
+      if (!this.session && this.phase != AutoFishClient.Phase.MINE_COAL && !onBreak) {
          this.runStartedAt = 0L;
+         this.fishingSince = 0L;
          return;
       }
+      boolean inGame = hasWorld(mc) && this.player != null;
       if (this.runStartedAt == 0L) {
          this.runStartedAt = now;
          this.runStartMinute = minute;
          String summary = RunSchedule.summary();
-         if (summary != null && hasWorld(mc)) {
+         if (summary != null && inGame) {
             message(mc, summary);
+         }
+      }
+      if (!this.session) {
+         this.fishingSince = 0L;
+      } else if (this.fishingSince == 0L) {
+         this.fishingSince = now;
+      }
+      String reason = RunSchedule.due(this.runStartedAt, this.runStartMinute, now, minute);
+      if (reason != null) {
+         if (onBreak) {
+            this.breakUntil = 0L;
+            this.runStartedAt = 0L;
+            if (inGame) {
+               message(mc, reason + " (It was on a break; fishing does not start again.)");
+            }
+         } else if (inGame) {
+            this.runStartedAt = 0L;
+            this.stopForGood(mc, this.phase == AutoFishClient.Phase.MINE_COAL ? "Coal mining off. " + reason : reason);
          }
          return;
       }
-      String reason = RunSchedule.due(this.runStartedAt, this.runStartMinute, now, minute);
-      if (reason != null && hasWorld(mc) && this.player != null) {
-         this.runStartedAt = 0L;
-         this.stopForGood(mc, this.phase == AutoFishClient.Phase.MINE_COAL ? "Coal mining off. " + reason : reason);
+      if (onBreak) {
+         if (now >= this.breakUntil && inGame) {
+            this.breakUntil = 0L;
+            message(mc, "Break over: back to fishing.");
+            // As a restart from the dashboard: next tick retry() closes menus, takes the rod and goes back with /fishing.
+            this.session = true;
+            this.retries = 0;
+            this.retryAt = Math.max(1L, this.clock);
+         }
+         return;
+      }
+      // Breaks start only while plainly fishing, never in the middle of selling or a menu.
+      if (inGame && this.phase == AutoFishClient.Phase.FISH && RunSchedule.breakDue(this.fishingSince, now)) {
+         String back = java.time.LocalTime.now().plusMinutes(RunSchedule.BREAK_MIN).withSecond(0).withNano(0).toString();
+         this.stopForGood(mc, "Break: " + RunSchedule.duration(RunSchedule.BREAK_MIN) + " after " + RunSchedule.duration(RunSchedule.FISH_MIN)
+            + " of fishing. Starts again by itself at " + back + " (F8 cancels).");
+         // After the stop, which ends any break.
+         this.breakUntil = now + RunSchedule.BREAK_MIN * 60_000L;
+         this.fishingSince = 0L;
       }
    }
 

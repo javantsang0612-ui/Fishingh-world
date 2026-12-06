@@ -55,9 +55,19 @@ public final class ScheduleTests {
       check("both set: the earlier wins (at)", RunSchedule.due(600, 21 * 60, start, startMin, start + 60 * MIN, 21 * 60),
          "Stopped by the schedule at 21:00.");
 
+      check("break: not before 2 h of fishing", RunSchedule.breakDue(true, start, start + 119 * MIN), false);
+      check("break: at 2 h of fishing", RunSchedule.breakDue(true, start, start + 120 * MIN), true);
+      check("break: not when breaks are off", RunSchedule.breakDue(false, start, start + 300 * MIN), false);
+      check("break: not when not fishing", RunSchedule.breakDue(true, 0L, start), false);
+
       Path dir = Files.createTempDirectory("schedule-test");
       RunSchedule.load(dir);
-      check("defaults: off", RunSchedule.summary(), null);
+      check("defaults: breaks on", RunSchedule.breaks(), true);
+      check("defaults: only the breaks", RunSchedule.summary(),
+         "Breaks: 30 min after every 2 h of fishing, then it starts again by itself.");
+      RunSchedule.toggleBreaks();
+      check("breaks off", RunSchedule.breaks(), false);
+      check("defaults with breaks off: nothing", RunSchedule.summary(), null);
       RunSchedule.cycleStopAfter();
       check("first choice: 30 min", RunSchedule.stopAfterMin(), 30);
       for (int i = 0; i < RunSchedule.STOP_AFTER_CHOICES.length - 1; i++) {
@@ -72,11 +82,21 @@ public final class ScheduleTests {
       RunSchedule.load(dir);
       check("kept across restarts: after", RunSchedule.stopAfterMin(), 60);
       check("kept across restarts: at", RunSchedule.stopAtMinute(), 23 * 60 + 30);
+      check("kept across restarts: breaks off", RunSchedule.breaks(), false);
+      RunSchedule.toggleBreaks();
+      check("summary with breaks and a stop", RunSchedule.summary(),
+         "Breaks: 30 min after every 2 h of fishing, then it starts again by itself. Schedule: stops after 1 h or at 23:30, whichever comes first.");
+      RunSchedule.toggleBreaks();
+      Files.writeString(dir.resolve("world_autofish").resolve("schedule.txt"), "60 -1");
+      RunSchedule.load(dir);
+      check("a 1.15.2 file: breaks on", RunSchedule.breaks(), true);
+      RunSchedule.toggleBreaks();
       check("empty turns the time off", RunSchedule.setStopAt(" "), null);
       check("summary with only a duration", RunSchedule.summary(), "Schedule: stops after 1 h.");
       Files.writeString(dir.resolve("world_autofish").resolve("schedule.txt"), "garbage");
       RunSchedule.load(dir);
-      check("a broken file means off", RunSchedule.summary(), null);
+      check("a broken file means no stop times", RunSchedule.stopAfterMin() == 0 && RunSchedule.stopAtMinute() == -1, true);
+      check("a broken file: breaks on", RunSchedule.breaks(), true);
 
       System.out.println(failures == 0 ? "ALL PASSED (" + checks + " checks)" : failures + " FAILED of " + checks + " checks");
       if (failures != 0) {

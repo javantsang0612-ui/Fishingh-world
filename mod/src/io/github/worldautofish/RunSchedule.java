@@ -9,7 +9,8 @@ import java.util.regex.Pattern;
 
 /**
  * When autofishing or mining stops by itself: after a set time, at a clock time, or both,
- * whichever comes first. Set in the F12 screen; kept in config/world_autofish/schedule.txt. Plain
+ * whichever comes first. Breaks (on by default): after two hours of fishing, a 30-minute break,
+ * then fishing starts again by itself; the stop times count the whole run, breaks included. Set in the F12 screen; kept in config/world_autofish/schedule.txt. Plain
  * Java: the game asks {@link #due} once a second and stops the routine with the reason it returns.
  */
 final class RunSchedule {
@@ -17,7 +18,12 @@ final class RunSchedule {
    static final int[] STOP_AFTER_CHOICES = {0, 30, 60, 90, 120, 180, 240, 300, 360, 480, 600, 720};
    private static final Pattern CLOCK = Pattern.compile("^\\s*(\\d{1,2})(?:[:.h](\\d{2}))?\\s*$");
 
+   /** Breaks: after this long fishing, stop for {@link #BREAK_MIN} and then start again by itself. */
+   static final int FISH_MIN = 120;
+   static final int BREAK_MIN = 30;
+
    private static volatile int stopAfterMin;
+   private static volatile boolean breaks = true;
    /** Minute of the day, 0 to 1439; -1 is off. */
    private static volatile int stopAtMinute = -1;
    private static Path file;
@@ -31,6 +37,24 @@ final class RunSchedule {
 
    static int stopAtMinute() {
       return stopAtMinute;
+   }
+
+   static boolean breaks() {
+      return breaks;
+   }
+
+   static void toggleBreaks() {
+      breaks = !breaks;
+      save();
+   }
+
+   /** Whether a fishing stint that began at {@code fishingSince} (0: not fishing) has run long enough for a break. */
+   static boolean breakDue(long fishingSince, long now) {
+      return breakDue(breaks, fishingSince, now);
+   }
+
+   static boolean breakDue(boolean breaksOn, long fishingSince, long now) {
+      return breaksOn && fishingSince > 0L && now - fishingSince >= FISH_MIN * 60_000L;
    }
 
    /** The next "Stop after" choice, round to off. */
@@ -116,10 +140,11 @@ final class RunSchedule {
    static String summary() {
       String after = stopAfterMin > 0 ? "after " + duration(stopAfterMin) : null;
       String at = stopAtMinute >= 0 ? "at " + clock(stopAtMinute) : null;
+      String pause = breaks ? "Breaks: " + duration(BREAK_MIN) + " after every " + duration(FISH_MIN) + " of fishing, then it starts again by itself." : null;
       if (after == null && at == null) {
-         return null;
+         return pause;
       }
-      return "Schedule: stops " + (after != null && at != null ? after + " or " + at + ", whichever comes first" : after != null ? after : at) + ".";
+      return (pause == null ? "" : pause + " ") + "Schedule: stops " + (after != null && at != null ? after + " or " + at + ", whichever comes first" : after != null ? after : at) + ".";
    }
 
    static void load(Path configDir) {
@@ -131,10 +156,12 @@ final class RunSchedule {
             int at = parts.length > 1 ? Integer.parseInt(parts[1]) : -1;
             stopAfterMin = after >= 0 && after <= 24 * 60 ? after : 0;
             stopAtMinute = at >= -1 && at < 1440 ? at : -1;
+            breaks = parts.length <= 2 || !parts[2].equals("0");
          }
       } catch (IOException | RuntimeException e) {
          stopAfterMin = 0;
          stopAtMinute = -1;
+         breaks = true;
       }
    }
 
@@ -145,7 +172,7 @@ final class RunSchedule {
       }
       try {
          Files.createDirectories(f.getParent());
-         Files.writeString(f, stopAfterMin + " " + stopAtMinute, StandardCharsets.UTF_8);
+         Files.writeString(f, stopAfterMin + " " + stopAtMinute + " " + (breaks ? 1 : 0), StandardCharsets.UTF_8);
       } catch (IOException | RuntimeException e) {
          // Kept for this run only.
       }

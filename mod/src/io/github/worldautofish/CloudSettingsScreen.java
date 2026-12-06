@@ -49,6 +49,7 @@ final class CloudSettingsScreen extends Screen {
          this.noticeBad = true;
          this.addRenderableWidget(autoReplyButton(left, y + 40, w));
          this.addScheduleRow(left, y + 64, w);
+         this.addRenderableWidget(breaksButton(left, y + 88, w));
          this.addRenderableWidget(Button.builder(CommonComponents.GUI_DONE, b -> this.onClose()).bounds(left, this.height - 30, w, 20).build());
          return;
       }
@@ -112,7 +113,8 @@ final class CloudSettingsScreen extends Screen {
       y += 24;
       this.addScheduleRow(left, y, w);
       y += 24;
-      this.addRenderableWidget(Button.builder(CommonComponents.GUI_DONE, b -> this.onClose()).bounds(left, y, w, 20).build());
+      this.addRenderableWidget(breaksButton(left, y, half));
+      this.addRenderableWidget(Button.builder(CommonComponents.GUI_DONE, b -> this.onClose()).bounds(left + half + 4, y, half, 20).build());
       this.refresh();
    }
 
@@ -139,6 +141,17 @@ final class CloudSettingsScreen extends Screen {
             this.say(problem, true);
          }
       }).bounds(left + w - 40, y, 40, 20).build());
+   }
+
+   private static Button breaksButton(int left, int y, int w) {
+      return Button.builder(breaksLabel(), b -> {
+         RunSchedule.toggleBreaks();
+         b.setMessage(breaksLabel());
+      }).bounds(left, y, w, 20).build();
+   }
+
+   private static Component breaksLabel() {
+      return Component.translatable(RunSchedule.breaks() ? "world_autofish.schedule.breaks_on" : "world_autofish.schedule.breaks_off");
    }
 
    private static Component stopAfterLabel() {
@@ -251,7 +264,7 @@ final class CloudSettingsScreen extends Screen {
          graphics.text(this.font, this.font.plainSubstrByWidth(paired, w), left, 146, 0xFFAAAAAA);
       }
       if (this.notice != null) {
-         graphics.textWithWordWrap(this.font, Component.literal(this.notice), left, this.bridge == null ? 140 : 256, w, this.noticeBad ? 0xFFFF5555 : 0xFF55FF55);
+         graphics.textWithWordWrap(this.font, Component.literal(this.notice), left, this.bridge == null ? 164 : 256, w, this.noticeBad ? 0xFFFF5555 : 0xFF55FF55);
       }
    }
 

@@ -84,5 +84,7 @@
   "world_autofish.schedule.at_hint": "Stop at",
   "world_autofish.schedule.set": "Set",
   "world_autofish.schedule.at_saved": "Stops at %s.",
-  "world_autofish.schedule.at_off": "No stop time."
+  "world_autofish.schedule.at_off": "No stop time.",
+  "world_autofish.schedule.breaks_on": "Breaks (2 h / 30 min): ON",
+  "world_autofish.schedule.breaks_off": "Breaks (2 h / 30 min): OFF"
 }
