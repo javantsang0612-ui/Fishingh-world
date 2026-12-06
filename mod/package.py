@@ -2,10 +2,11 @@
 
 Usage: python3 -I package.py <version> <classes dir>
 Writes /home/user/world-autofish-fabric-26.2-<version>.jar and
-/home/user/world-autofish-<version>-source.zip (never overwrites).
+/home/user/world-autofish-<version>-source.zip, the whole project as committed (never overwrites).
 """
 import json
 import os
+import subprocess
 import sys
 import zipfile
 
@@ -33,11 +34,11 @@ print(jar, count, 'classes')
 
 source = f'/home/user/world-autofish-{version}-source.zip'
 prefix = f'world-autofish-{version}/'
+# The whole project as committed: mod, backend, website, docs. git decides what belongs (no
+# node_modules, no build output, no .env).
+repo = os.path.dirname(ROOT)
+tracked = subprocess.run(['git', '-C', repo, 'ls-files', '-z'], check=True, capture_output=True).stdout.decode().split('\0')
 with zipfile.ZipFile(source, 'x', zipfile.ZIP_DEFLATED) as out:
-    for folder, _, files in sorted(os.walk(src)):
-        for f in sorted(files):
-            path = os.path.join(folder, f)
-            out.write(path, prefix + 'src/' + os.path.relpath(path, src))
-    test = 'tests/io/github/worldautofish/OfflineTests.java'
-    out.write(os.path.join(ROOT, test), prefix + test)
-print(source)
+    for name in sorted(n for n in tracked if n):
+        out.write(os.path.join(repo, name), prefix + name)
+print(source, len([n for n in tracked if n]), 'files')
