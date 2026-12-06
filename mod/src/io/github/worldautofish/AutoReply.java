@@ -60,9 +60,11 @@ final class AutoReply {
    private static final String NAME = "([A-Za-z0-9_]{3,16})";
    private static final String RANKS = "(?:\\[[^\\]]{0,24}\\]\\s*|\\([^)]{0,24}\\)\\s*)*";
    private static final String ARROW = "(?:->|-->|→|➜|➝|»|>>|⇒)";
-   /** "[Name -> me] hi", "[VIP] Name -> You: hi", "Name ➜ me » hi" and the like. */
+   /** Up to three rank words without brackets before the name, as Pink Prison's "[MSG] SAKURA Name → You » hi". */
+   private static final String PLAIN_RANKS = "(?:[^\\s\\[\\]()]{1,24}\\s+){0,3}?";
+   /** "[Name -> me] hi", "[VIP] Name -> You: hi", "Name ➜ me » hi", "[MSG] SAKURA Name → You » hi" and the like. */
    private static final Pattern ARROW_PM = Pattern.compile(
-      "^\\[?\\s*" + RANKS + NAME + "\\s*" + ARROW + "\\s*(?:me|you)\\b\\s*\\]?\\s*[:»>]?\\s*(.*)$", Pattern.CASE_INSENSITIVE);
+      "^\\[?\\s*" + RANKS + PLAIN_RANKS + NAME + "\\s*" + ARROW + "\\s*(?:me|you)\\b\\s*\\]?\\s*[:»>]?\\s*(.*)$", Pattern.CASE_INSENSITIVE);
    /** Vanilla: "Name whispers to you: hi". */
    private static final Pattern WHISPER = Pattern.compile("^" + RANKS + NAME + " whispers to you: (.*)$", Pattern.CASE_INSENSITIVE);
    /** "From Name: hi", "[MSG] From [VIP] Name: hi". */

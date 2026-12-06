@@ -36,6 +36,15 @@ public final class AutoReplyTests {
       check("vanilla whisper text", AutoReply.classify("Bob123 whispers to you: hello", null, false, me), pm("Bob123"));
       check("From Name:", AutoReply.classify("From Bob123: hello", null, false, me), pm("Bob123"));
       check("[MSG] From [VIP] Name:", AutoReply.classify("[MSG] From [VIP] Bob123: hello", null, false, me), pm("Bob123"));
+      // Pink Prison, from a screenshot: a rank word without brackets.
+      check("pink prison: [MSG] SAKURA Name → You » text",
+         AutoReply.classify("[MSG] SAKURA Calebowns → You » yo you selling tokens?", null, false, me), pm("Calebowns"));
+      check("pink prison: no rank", AutoReply.classify("[MSG] Calebowns → You » hi", null, false, me), pm("Calebowns"));
+      check("pink prison: two rank words", AutoReply.classify("[MSG] ✦ VIP+ Calebowns → You » hi", null, false, me), pm("Calebowns"));
+      check("pink prison: my own message out", AutoReply.classify("[MSG] You → SAKURA Calebowns » hi", null, false, me), null);
+      check("pink prison: my own reply out", AutoReply.classify("[MSG] You → Calebowns » bro im fishing rn", null, false, me), null);
+      check("pink prison: reply command", new AutoReply().reply(AutoReply.classify("[MSG] SAKURA Calebowns → You » yo", null, false, me), 1L, 0.0),
+         "r " + AutoReply.MESSAGES.get(0));
       check("signed whisper from the game", AutoReply.classify("hello", "Bob123", true, me), pm("Bob123"));
 
       // Never answered.
