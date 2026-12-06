@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>World Autofish</title>
+<style>
+  :root {
+    --bg: #0d131d; --panel: #161e2c; --panel2: #1c2637; --line: #28344a;
+    --text: #e7ecf5; --muted: #8e9ab0; --accent: #34d3b4; --accent-ink: #06231d;
+    --warn: #f5b84a; --bad: #f2716b; --info: #6cb0ff;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--bg); color: var(--text);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    -webkit-text-size-adjust: 100%;
+  }
+  header {
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+    padding: 14px 20px; border-bottom: 1px solid var(--line);
+  }
+  header h1 { font-size: 17px; margin: 0; font-weight: 650; letter-spacing: .01em; }
+  header .version { color: var(--muted); font-size: 12px; }
+  .pill {
+    margin-left: auto; display: inline-flex; align-items: center; gap: 8px;
+    padding: 5px 12px; border-radius: 999px; background: var(--panel2);
+    border: 1px solid var(--line); font-size: 13px; max-width: 100%;
+  }
+  .pill span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
+  .dot.on { background: var(--accent); box-shadow: 0 0 0 3px rgba(52, 211, 180, .18); }
+  .dot.warn { background: var(--warn); }
+  .dot.bad { background: var(--bad); }
+  #banner {
+    display: none; margin: 14px 20px 0; padding: 10px 14px; border-radius: 10px;
+    background: rgba(242, 113, 107, .12); border: 1px solid rgba(242, 113, 107, .45); color: #ffd3d0;
+  }
+  main {
+    display: grid; gap: 16px; padding: 16px 20px 28px;
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    grid-template-areas: "now now" "view controls" "log stats" "phone phone";
+    max-width: 1280px; margin: 0 auto;
+  }
+  @media (max-width: 860px) {
+    main { grid-template-columns: minmax(0, 1fr); grid-template-areas: "now" "controls" "view" "stats" "log" "phone"; padding: 12px; }
+    header { padding: 12px; }
+    #banner { margin: 12px 12px 0; }
+  }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; min-width: 0; }
+  section h2 {
+    margin: 0 0 12px; font-size: 12px; font-weight: 600; color: var(--muted);
+    text-transform: uppercase; letter-spacing: .08em;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  #now { grid-area: now; display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+  #now .dot { width: 14px; height: 14px; }
+  #doing { font-size: 24px; font-weight: 650; line-height: 1.2; }
+  #message { color: var(--muted); margin-top: 2px; overflow-wrap: anywhere; }
+  #runtime { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }
+
+  #controls { grid-area: controls; }
+  .buttons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  button {
+    font: inherit; font-weight: 600; color: var(--text); background: var(--panel2);
+    border: 1px solid var(--line); border-radius: 10px; padding: 12px 10px; cursor: pointer;
+    min-height: 46px; transition: background .12s, border-color .12s, opacity .12s;
+  }
+  button:hover:not(:disabled) { background: #243149; border-color: #3a4a67; }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; }
+  button:disabled { opacity: .42; cursor: not-allowed; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); grid-column: 1 / -1; font-size: 16px; min-height: 54px; }
+  button.primary:hover:not(:disabled) { background: #55e0c5; border-color: #55e0c5; }
+  button.primary.stop { background: var(--warn); border-color: var(--warn); color: #2b1c02; }
+  button.primary.stop:hover:not(:disabled) { background: #ffca6b; border-color: #ffca6b; }
+  button.danger { color: #ffb5b0; border-color: rgba(242, 113, 107, .4); }
+  button.small { min-height: 36px; padding: 6px 12px; font-weight: 550; font-size: 14px; }
+  .row { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  .row input {
+    flex: 1 1 160px; min-width: 0; font: inherit; color: var(--text); background: var(--bg);
+    border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px;
+  }
+  .hint { color: var(--muted); font-size: 13px; margin-top: 10px; min-height: 1.4em; }
+
+  #view { grid-area: view; }
+  #frame {
+    position: relative; background: #070a10; border-radius: 10px; overflow: hidden;
+    aspect-ratio: 16 / 9; display: grid; place-items: center; border: 1px solid var(--line);
+  }
+  #frame img { width: 100%; height: 100%; object-fit: contain; display: none; image-rendering: auto; }
+  #frame p { color: var(--muted); margin: 0; padding: 16px; text-align: center; }
+  label.switch { display: inline-flex; align-items: center; gap: 6px; text-transform: none; letter-spacing: 0; font-size: 13px; color: var(--text); cursor: pointer; }
+  label.switch input { width: 16px; height: 16px; accent-color: var(--accent); }
+
+  #stats { grid-area: stats; }
+  dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 0; }
+  dl div { background: var(--panel2); border-radius: 10px; padding: 10px 12px; min-width: 0; }
+  dt { color: var(--muted); font-size: 12px; }
+  dd { margin: 2px 0 0; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  dd.good { color: var(--accent); } dd.warn { color: var(--warn); } dd.bad { color: var(--bad); }
+
+  #logbox { grid-area: log; display: flex; flex-direction: column; min-height: 0; }
+  #log { height: 300px; flex: 1 1 300px; overflow-y: auto; font-size: 13.5px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 6px 0; }
+  #log div { padding: 3px 12px; display: grid; grid-template-columns: 62px 52px minmax(0, 1fr); gap: 8px; align-items: baseline; }
+  #log time { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; }
+  #log b { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }
+  #log .mod b { color: var(--accent); } #log .panel b { color: var(--info); } #log .chat b { color: var(--muted); }
+  #log .chat span { color: #c3ccdc; }
+  #log span { overflow-wrap: anywhere; white-space: pre-wrap; }
+  #log.nochat .chat { display: none; }
+
+  #phone { grid-area: phone; }
+  #phone p { margin: 0 0 10px; color: var(--muted); }
+  #phone code { display: block; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; overflow-wrap: anywhere; font-size: 13px; flex: 1 1 240px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>World Autofish</h1><span class="version" id="version"></span>
+  <div class="pill"><span class="dot" id="linkDot"></span><span id="link">Connecting to the game…</span></div>
+</header>
+<div id="banner" role="alert"></div>
+<main>
+  <section id="now">
+    <span class="dot" id="doingDot"></span>
+    <div style="min-width:0;flex:1 1 240px">
+      <div id="doing">…</div>
+      <div id="message"></div>
+    </div>
+    <div id="runtime"></div>
+  </section>
+
+  <section id="controls">
+    <h2>Controls</h2>
+    <div class="buttons">
+      <button class="primary" id="toggle" disabled>Start fishing</button>
+      <button id="sell" disabled>Sell fish now</button>
+      <button id="close" disabled>Close open menu</button>
+      <button id="reconnect" disabled>Reconnect</button>
+      <button id="disconnect" class="danger" disabled>Disconnect</button>
+    </div>
+    <div class="row">
+      <button class="small" data-chat="/fishing" disabled>/fishing</button>
+      <button class="small" data-chat="/spawn" disabled>/spawn</button>
+      <button class="small" id="mine" disabled>Coal mining</button>
+    </div>
+    <form class="row" id="chatForm" autocomplete="off">
+      <input id="chat" maxlength="256" placeholder="Chat message or /command" aria-label="Chat message or command" disabled>
+      <button class="small" id="send" disabled>Send</button>
+    </form>
+    <div class="hint" id="hint" aria-live="polite"></div>
+  </section>
+
+  <section id="view">
+    <h2>Live view <label class="switch"><input type="checkbox" id="live" checked> On</label></h2>
+    <div id="frame"><img id="shot" alt="The game screen"><p id="shotText">Waiting for the first picture…</p></div>
+  </section>
+
+  <section id="stats">
+    <h2>Status</h2>
+    <dl id="tiles"></dl>
+  </section>
+
+  <section id="logbox">
+    <h2>Log <label class="switch"><input type="checkbox" id="showChat" checked> Server chat</label></h2>
+    <div id="log" role="log"></div>
+  </section>
+
+  <section id="phone">
+    <h2>Open on your phone</h2>
+    <p id="phoneText">Same Wi-Fi only. The link holds the page's password: do not share it.</p>
+    <div class="row" style="margin-top:0"><code id="phoneLink">…</code><button class="small" id="copy">Copy</button></div>
+  </section>
+</main>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const key = new URLSearchParams(location.search).get('key') || '';
+  const auth = key ? {'X-Key': key} : {};
+  let last = 0, data = null, status = null, reachable = false, frame = -1, shotBusy = false, shotUrl = null, failures = 0;
+  let live = localStorage.getItem('live') !== '0';
+  let showChat = localStorage.getItem('chat') !== '0';
+  $('live').checked = live;
+  $('showChat').checked = showChat;
+  $('log').classList.toggle('nochat', !showChat);
+
+  async function get(path, ms) {
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), ms);
+    try {
+      return await fetch(path, {headers: auth, cache: 'no-store', signal: stop.signal});
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function poll() {
+    try {
+      const watching = live && !document.hidden;
+      const answer = await get('/api/status?since=' + last + (watching ? '&live=1' : ''), 4000);
+      if (answer.status === 403) {
+        reachable = false;
+        banner('This page needs its key. Open the phone link shown on the computer that runs the game.');
+      } else {
+        data = await answer.json();
+        status = data.status;
+        reachable = true;
+        failures = 0;
+        render();
+      }
+    } catch (e) {
+      if (++failures >= 2) {
+        reachable = false;
+        status = null;
+        banner('Cannot reach the game. Minecraft is closed, or this device is not on the same network.');
+        render();
+      }
+    }
+    setTimeout(poll, document.hidden ? 2500 : 700);
+  }
+
+  function banner(text) {
+    $('banner').textContent = text || '';
+    $('banner').style.display = text ? 'block' : 'none';
+  }
+
+  function duration(seconds) {
+    const h = Math.floor(seconds / 3600), m = Math.floor(seconds % 3600 / 60), s = seconds % 60;
+    return h ? h + ' h ' + String(m).padStart(2, '0') + ' min' : m ? m + ' min ' + String(s).padStart(2, '0') + ' s' : s + ' s';
+  }
+
+  function render() {
+    const s = status || {};
+    const frozen = reachable && data && (data.age < 0 || data.age > 5000);
+    const connected = reachable && !frozen && !!s.connected;
+    if (reachable) {
+      banner(frozen ? (data.age < 0 ? 'The game is still starting.' : 'The game is not answering (frozen, or loading). Last update ' + Math.round(data.age / 1000) + ' s ago.') : '');
+    }
+    $('version').textContent = s.version ? 'v' + s.version : '';
+
+    const dot = $('linkDot');
+    dot.className = 'dot ' + (!reachable ? 'bad' : connected ? 'on' : s.connecting ? 'warn' : 'bad');
+    $('link').textContent = !reachable ? 'Game not reachable'
+      : connected ? 'In game' + (s.player ? ' as ' + s.player : '') + (s.server ? ' on ' + s.server : '')
+      : s.connecting ? 'Connecting' + (s.server ? ' to ' + s.server : '') + '…'
+      : 'Not connected to a server';
+
+    $('doing').textContent = !reachable ? 'Game not reachable' : (s.doing || 'Starting');
+    $('doingDot').className = 'dot ' + (!connected ? 'bad' : !s.running ? '' : s.phase === 'FISH' || s.phase === 'CRATE' ? 'on' : 'warn');
+    $('message').textContent = reachable && s.message
+      ? '“' + s.message + '”' + (s.messageAge >= 0 ? ' · ' + (s.messageAge < 2 ? 'just now' : duration(s.messageAge) + ' ago') : '') : '';
+    $('runtime').textContent = connected && s.runningFor >= 0 ? 'Running for ' + duration(s.runningFor) : '';
+
+    const toggle = $('toggle');
+    toggle.textContent = s.running ? (s.mining ? 'Stop mining' : 'Stop') : 'Start fishing';
+    toggle.classList.toggle('stop', !!s.running);
+    toggle.disabled = !connected;
+    $('sell').textContent = s.selling ? 'Cancel selling' : 'Sell fish now';
+    $('sell').disabled = !connected;
+    $('close').disabled = !connected || !s.screen;
+    $('reconnect').disabled = !reachable || frozen || !s.canReconnect || !!s.connecting;
+    $('disconnect').disabled = !connected;
+    $('mine').textContent = s.mining ? 'Stop coal mining' : 'Coal mining';
+    $('mine').disabled = !connected;
+    for (const b of document.querySelectorAll('[data-chat]')) b.disabled = !connected;
+    $('chat').disabled = !connected;
+    $('send').disabled = !connected;
+
+    const tiles = [];
+    const tile = (name, value, tone) => tiles.push([name, value, tone || '']);
+    if (connected) {
+      if (s.freeSlots !== undefined) tile('Free inventory slots', s.freeSlots + ' of 36', s.freeSlots <= (s.sellAt || 8) ? 'warn' : '');
+      if (s.fish !== undefined) tile('Fish to sell', String(s.fish));
+      tile('Captain Pinkfin', s.pinkfin ? 'In sight' : 'Not in sight', s.pinkfin ? 'good' : 'warn');
+      tile('Fishing rod', s.rod ? (s.casting ? 'In hand, line out' : 'In hand') : 'Not in hand', s.rod ? '' : 'warn');
+      tile('Health', Math.round(s.health) + ' / ' + Math.round(s.maxHealth), s.health <= 6 ? 'bad' : '');
+      tile('Food', s.food + ' / 20', s.food <= 6 ? 'warn' : '');
+      tile('Position', Math.round(s.x) + ', ' + Math.round(s.y) + ', ' + Math.round(s.z));
+      tile('Island', s.pinkfin || s.voidIsland
+        ? (s.island || (s.voidIsland ? 'Void island' : 'Fishing island')) + (s.voidIsland ? ' (fishing in the water)' : ' (fishing from the shore)')
+        : 'Somewhere else');
+      tile('Open menu', s.screen || 'None');
+      tile('Feeding Frenzy', s.frenzy ? 'Active' : 'No', s.frenzy ? 'good' : '');
+    } else if (reachable) {
+      tile('Screen', s.screen || 'None');
+      tile('Last server', s.server || 'None yet');
+    }
+    if (reachable) {
+      tile('Game window', s.focused ? 'In front' : 'In the background');
+      tile('Frames per second', String(s.fps === undefined ? '–' : s.fps), s.fps !== undefined && s.fps < 10 ? 'warn' : '');
+    }
+    const box = $('tiles');
+    while (box.children.length > tiles.length) box.lastChild.remove();
+    tiles.forEach(([name, value, tone], i) => {
+      let row = box.children[i];
+      if (!row) {
+        row = document.createElement('div');
+        row.append(document.createElement('dt'), document.createElement('dd'));
+        box.append(row);
+      }
+      if (row.firstChild.textContent !== name) row.firstChild.textContent = name;
+      if (row.lastChild.textContent !== value) row.lastChild.textContent = value;
+      row.lastChild.className = tone;
+    });
+
+    if (reachable && data) {
+      if (data.last < last) {
+        $('log').textContent = '';
+      }
+      addLog(data.log || []);
+      last = data.last;
+      $('phoneLink').textContent = data.phone || 'Not available: no home network found, or turned off in the config file.';
+      $('copy').disabled = !data.phone;
+      if (live) {
+        if (data.screenError) {
+          showShotText(data.screenError);
+        } else if (data.frame !== frame) {
+          loadShot(data.frame);
+        }
+      }
+    }
+    if (!reachable && live) showShotText('No picture: the game is not reachable.');
+  }
+
+  function addLog(entries) {
+    const log = $('log');
+    const pinned = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+    for (const entry of entries) {
+      const row = document.createElement('div');
+      row.className = entry.kind;
+      const time = document.createElement('time');
+      time.textContent = new Date(entry.time).toLocaleTimeString([], {hour12: false});
+      const kind = document.createElement('b');
+      kind.textContent = entry.kind === 'mod' ? 'Mod' : entry.kind === 'panel' ? 'You' : 'Server';
+      const text = document.createElement('span');
+      text.textContent = entry.text;
+      row.append(time, kind, text);
+      log.append(row);
+    }
+    while (log.children.length > 400) log.firstChild.remove();
+    if (pinned && entries.length) log.scrollTop = log.scrollHeight;
+  }
+
+  function showShotText(text) {
+    $('shot').style.display = 'none';
+    $('shotText').style.display = '';
+    $('shotText').textContent = text;
+  }
+
+  async function loadShot(wanted) {
+    if (shotBusy) return;
+    shotBusy = true;
+    try {
+      const answer = await get('/api/screen.png', 6000);
+      if (answer.status === 200) {
+        const url = URL.createObjectURL(await answer.blob());
+        const img = $('shot');
+        img.onload = () => {
+          if (shotUrl) URL.revokeObjectURL(shotUrl);
+          shotUrl = url;
+          if (live) {
+            img.style.display = 'block';
+            $('shotText').style.display = 'none';
+          }
+        };
+        img.src = url;
+        frame = wanted;
+      }
+    } catch (e) {
+      // The next status update tries again.
+    } finally {
+      shotBusy = false;
+    }
+  }
+
+  let hintTimer = 0;
+  function hint(text) {
+    $('hint').textContent = text;
+    clearTimeout(hintTimer);
+    hintTimer = setTimeout(() => { $('hint').textContent = ''; }, 4000);
+  }
+
+  async function command(name, text) {
+    try {
+      const answer = await fetch('/api/command', {
+        method: 'POST', cache: 'no-store',
+        headers: Object.assign({'X-Autofish': '1', 'Content-Type': 'application/x-www-form-urlencoded'}, auth),
+        body: new URLSearchParams({name, text: text || ''}).toString()
+      });
+      hint(answer.ok ? 'Sent. Watch the log for what happened.' : 'The game refused that (' + answer.status + ').');
+    } catch (e) {
+      hint('Not sent: cannot reach the game.');
+    }
+  }
+
+  $('toggle').onclick = () => command(status && status.running ? 'stop' : 'start');
+  $('sell').onclick = () => command('sell', status && status.selling ? 'cancel' : 'start');
+  $('close').onclick = () => command('close');
+  $('mine').onclick = () => command('mine', status && status.mining ? 'off' : 'on');
+  $('reconnect').onclick = () => {
+    if (!(status && status.connected) || confirm('Leave the server and join it again?')) command('reconnect');
+  };
+  $('disconnect').onclick = () => {
+    if (confirm('Disconnect from the server?')) command('disconnect');
+  };
+  for (const b of document.querySelectorAll('[data-chat]')) b.onclick = () => command('chat', b.dataset.chat);
+  $('chatForm').onsubmit = event => {
+    event.preventDefault();
+    const text = $('chat').value.trim();
+    if (text) {
+      command('chat', text);
+      $('chat').value = '';
+    }
+  };
+  $('live').onchange = () => {
+    live = $('live').checked;
+    localStorage.setItem('live', live ? '1' : '0');
+    if (live) {
+      frame = -1;
+      showShotText('Waiting for the first picture…');
+    } else {
+      showShotText('Live view is off.');
+    }
+  };
+  $('showChat').onchange = () => {
+    showChat = $('showChat').checked;
+    localStorage.setItem('chat', showChat ? '1' : '0');
+    $('log').classList.toggle('nochat', !showChat);
+  };
+  $('copy').onclick = async () => {
+    try {
+      await navigator.clipboard.writeText($('phoneLink').textContent);
+      $('copy').textContent = 'Copied';
+    } catch (e) {
+      const range = document.createRange();
+      range.selectNodeContents($('phoneLink'));
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+      $('copy').textContent = 'Selected';
+    }
+    setTimeout(() => { $('copy').textContent = 'Copy'; }, 1500);
+  };
+  if (!live) showShotText('Live view is off.');
+  poll();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "io.github.worldautofish.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": ["FishingHookAccessor", "ContainerScreenMixin", "KeyboardInputMixin", "BobberSoundMixin", "FocusPauseMixin", "IslandPositionMixin", "IslandTransferMixin", "CoalAttackMixin", "BossOverlayMixin", "ScreenTextMixin", "BlockChangeMixin"],
+  "injectors": {"defaultRequire": 1}
+}
