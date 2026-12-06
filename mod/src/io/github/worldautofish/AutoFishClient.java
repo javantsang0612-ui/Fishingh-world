@@ -457,6 +457,8 @@ public final class AutoFishClient implements ClientModInitializer {
          if (mining) {
             SESSION.stop(mc, "Mining stopped after the server moved you.");
          } else if (SESSION.phase != AutoFishClient.Phase.LEAVE_WATER) {
+            // Put somewhere by the server (/fishing, or back to spawn): this is where players arrive.
+            SESSION.noteLanding(mc);
             SESSION.beginShoreSearch(mc, false);
          }
       } else {
@@ -580,6 +582,7 @@ public final class AutoFishClient implements ClientModInitializer {
             this.delay = ARRIVAL_SETTLE_TICKS;
          } else if (islandChanged) {
             CloudBridge.onIslandChanged();
+            this.noteLanding(mc);
             this.beginShoreSearch(mc, true);
          } else {
             this.beginShoreSearch(mc, false);
@@ -2844,6 +2847,19 @@ public final class AutoFishClient implements ClientModInitializer {
     * Starts looking for a fishing spot after the server moved the player: to another island
     * ({@code newIsland}) or somewhere on this one (for example back to spawn).
     */
+   /** Where the server put the player on this island (players arrive there), and the quiet spot chosen on it. */
+   private Vec3 islandLanding;
+   private Object landingLevel;
+   private Vec3 quietSpot;
+   private Object quietLevel;
+
+   private void noteLanding(Minecraft mc) {
+      if (this.player != null) {
+         this.islandLanding = this.player.position();
+         this.landingLevel = mc.level;
+      }
+   }
+
    private void beginShoreSearch(Minecraft mc, boolean newIsland) {
       this.endMultiplierRound(mc);
       this.endTrash();
@@ -3450,7 +3466,17 @@ public final class AutoFishClient implements ClientModInitializer {
       if (this.shoreSearch == null) {
          // The search also finds the spot you are standing on, if that is the best one.
          // Every island but the void one: a quiet spot away from the landing and from other players.
-         this.shoreSearch = voidHere ? ShoreSpotFinder.searchWaterEntry(mc.level, this.player) : ShoreSpotFinder.searchQuiet(mc.level, this.player);
+         if (voidHere) {
+            this.shoreSearch = ShoreSpotFinder.searchWaterEntry(mc.level, this.player);
+         } else {
+            // Quiet is measured from where players arrive on this island (not from wherever the
+            // search starts), and the spot already chosen here is kept unless someone came near it.
+            if (this.landingLevel != mc.level || this.islandLanding == null) {
+               this.noteLanding(mc);
+            }
+            Vec3 previous = this.quietLevel == mc.level ? this.quietSpot : null;
+            this.shoreSearch = ShoreSpotFinder.searchQuiet(mc.level, this.player, this.islandLanding, previous);
+         }
          return;
       }
       if (!this.shoreSearch.step(SHORE_SEARCH_BUDGET)) {
@@ -3488,6 +3514,10 @@ public final class AutoFishClient implements ClientModInitializer {
       }
       this.resetWalkingPath();
       this.islandFishingSpot = plan.spot();
+      if (!plan.intoWater()) {
+         this.quietSpot = plan.spot().feet();
+         this.quietLevel = mc.level;
+      }
       this.enteringWater = plan.intoWater();
       this.walkingPath = plan.path();
       this.shoreWaterTicks = 0;

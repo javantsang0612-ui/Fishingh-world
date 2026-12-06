@@ -293,6 +293,22 @@ public class OfflineTests {
          check("quiet route ends on the spot", quietPlan.path().getLast().distanceTo(qf) < 0.05, true);
          System.out.println("     quiet spot " + qf + ", " + quiet.looked() + " spots looked at");
       }
+      // --- A new search from somewhere else on the island (nudged, back from selling): the quiet
+      // spot is still measured from the landing, and the spot chosen before is kept.
+      if (quietPlan != null) {
+         Vec3 chosen = quietPlan.spot().feet();
+         ShoreSpotFinder.Search again = new ShoreSpotFinder.Search(new FakeTerrain(new FakeGround()), new Vec3(8.5, 64, 24.5), 1.62, false,
+            List.of(new Vec3(6.0, 64, 6.0), new Vec3(9.0, 64, 4.0)), new Vec3(5.5, 64, 5.5), chosen);
+         while (!again.step(900)) { }
+         ShoreSpotFinder.Plan back = again.result();
+         check("search again elsewhere: back to the same quiet spot", back != null && back.spot().feet().distanceTo(chosen) < 0.01, true);
+         // Without the spot chosen before, from beside the pond: not 40 blocks away from where it stands.
+         ShoreSpotFinder.Search fresh = new ShoreSpotFinder.Search(new FakeTerrain(new FakeGround()), new Vec3(21.5, 64, 23.5), 1.62, false,
+            List.of(new Vec3(6.0, 64, 6.0), new Vec3(9.0, 64, 4.0)), new Vec3(5.5, 64, 5.5), null);
+         while (!fresh.step(900)) { }
+         ShoreSpotFinder.Plan near = fresh.result();
+         check("search again from a quiet place: stays near it (no wandering off)", near != null && near.spot().feet().distanceTo(new Vec3(21.5, 64, 23.5)) < 8.0, true);
+      }
       // --- Void island: walk off the edge into the water below, even past a nearer pond.
       FakeGround cliffGround = new FakeGround() {
          @Override double top(int x, int z) { return z >= 50 ? Double.NaN : super.top(x, z); }
