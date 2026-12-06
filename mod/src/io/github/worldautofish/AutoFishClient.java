@@ -391,11 +391,13 @@ public final class AutoFishClient implements ClientModInitializer {
          SESSION.tick(mc);
          CloudBridge.tick(mc);
          SESSION.sendAutoReply(mc);
+         SESSION.checkSchedule(mc);
       });
       ControlPanel.start(FabricLoader.getInstance().getConfigDir());
       CloudBridge.init(FabricLoader.getInstance().getConfigDir(), SESSION.new CloudAccess(), category);
       ClientLifecycleEvents.CLIENT_STOPPING.register(CloudBridge::shutdown);
       AutoReply.load(FabricLoader.getInstance().getConfigDir());
+      RunSchedule.load(FabricLoader.getInstance().getConfigDir());
       ClientReceiveMessageEvents.CHAT.register((text, signed, sender, type, time) -> {
          ControlPanel.log("chat", text.getString());
          CloudBridge.onPlayerChat(text, sender == null ? null : sender.name());
@@ -3774,8 +3776,8 @@ public final class AutoFishClient implements ClientModInitializer {
       String command = this.autoReply.reply(in, System.currentTimeMillis(), Math.random());
       if (command != null) {
          this.pendingReply = command;
-         // A moment later, as if typed.
-         this.pendingReplyAt = System.currentTimeMillis() + 1500L + (long)(Math.random() * 2500.0);
+         // Four to eight seconds later.
+         this.pendingReplyAt = System.currentTimeMillis() + 4000L + (long)(Math.random() * 4000.0);
       }
    }
 
@@ -3788,6 +3790,36 @@ public final class AutoFishClient implements ClientModInitializer {
       if (this.phase != AutoFishClient.Phase.OFF && hasWorld(mc) && mc.player != null) {
          mc.player.connection.sendCommand(command);
          ControlPanel.log("mod", "Auto-reply: /" + command);
+      }
+   }
+
+   // ---------------------------------------------------------------- Stop schedule
+
+   private long runStartedAt;
+   private int runStartMinute;
+
+   /** Stops autofishing or mining when the F12 schedule says so (after a time, or at a clock time). */
+   private void checkSchedule(Minecraft mc) {
+      boolean running = this.session || this.phase == AutoFishClient.Phase.MINE_COAL;
+      long now = System.currentTimeMillis();
+      int minute = java.time.LocalTime.now().toSecondOfDay() / 60;
+      if (!running) {
+         this.runStartedAt = 0L;
+         return;
+      }
+      if (this.runStartedAt == 0L) {
+         this.runStartedAt = now;
+         this.runStartMinute = minute;
+         String summary = RunSchedule.summary();
+         if (summary != null && hasWorld(mc)) {
+            message(mc, summary);
+         }
+         return;
+      }
+      String reason = RunSchedule.due(this.runStartedAt, this.runStartMinute, now, minute);
+      if (reason != null && hasWorld(mc) && this.player != null) {
+         this.runStartedAt = 0L;
+         this.stopForGood(mc, this.phase == AutoFishClient.Phase.MINE_COAL ? "Coal mining off. " + reason : reason);
       }
    }
 
