@@ -12,6 +12,7 @@ import java.util.regex.Pattern;
 import java.util.regex.Pattern;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.loader.api.FabricLoader;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
@@ -383,15 +384,25 @@ public final class AutoFishClient implements ClientModInitializer {
       SESSION.toggle = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.world_autofish.toggle", Type.KEYSYM, 297, category));
       SESSION.sellKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.world_autofish.setup", Type.KEYSYM, 298, category));
       SESSION.mineToggle = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.world_autofish.mine", Type.KEYSYM, 296, category));
-      ClientTickEvents.END_CLIENT_TICK.register(SESSION::tick);
+      // World Autofish Cloud: the online integration runs after the routine in every tick.
+      ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+         SESSION.tick(mc);
+         CloudBridge.tick(mc);
+      });
       ControlPanel.start(FabricLoader.getInstance().getConfigDir());
-      ClientReceiveMessageEvents.CHAT.register((text, signed, sender, type, time) -> ControlPanel.log("chat", text.getString()));
+      CloudBridge.init(FabricLoader.getInstance().getConfigDir(), SESSION.new CloudAccess(), category);
+      ClientLifecycleEvents.CLIENT_STOPPING.register(CloudBridge::shutdown);
+      ClientReceiveMessageEvents.CHAT.register((text, signed, sender, type, time) -> {
+         ControlPanel.log("chat", text.getString());
+         CloudBridge.onPlayerChat(text, sender == null ? null : sender.name());
+      });
       ClientReceiveMessageEvents.GAME.register((text, overlay) -> {
          if (overlay) {
             // An action bar text sent as a chat overlay: the crate's chain counter may be in it.
             BossBars.actionBar(text);
          } else {
             ControlPanel.log("chat", text.getString());
+            CloudBridge.onServerMessage(text);
          }
          SESSION.onGameMessage(text);
       });
@@ -411,6 +422,7 @@ public final class AutoFishClient implements ClientModInitializer {
    }
 
    public static void beforeServerTransfer() {
+      CloudBridge.onServerTransfer();
       Minecraft mc = Minecraft.getInstance();
       // Also while waiting to start again by itself: the new island is where that happens.
       boolean waiting = SESSION.retryAt != 0L && hasWorld(mc);
@@ -551,6 +563,7 @@ public final class AutoFishClient implements ClientModInitializer {
             this.commandWait = FISHING_COMMAND_WAIT;
             this.delay = ARRIVAL_SETTLE_TICKS;
          } else if (islandChanged) {
+            CloudBridge.onIslandChanged();
             this.beginShoreSearch(mc, true);
          } else {
             this.beginShoreSearch(mc, false);
@@ -848,6 +861,7 @@ public final class AutoFishClient implements ClientModInitializer {
    }
 
    private void toggle(Minecraft mc) {
+      CloudBridge.stopAskedInGame();
       if (this.phase == AutoFishClient.Phase.MINE_COAL) {
          this.stopForGood(mc, "Coal mining off.");
       } else if (this.phase != AutoFishClient.Phase.OFF) {
@@ -991,6 +1005,7 @@ public final class AutoFishClient implements ClientModInitializer {
    /** The sell key: go and sell now, or cancel a trip under way. */
    private void sellNow(Minecraft mc) {
       if (this.isSelling()) {
+         CloudBridge.stopAskedInGame();
          this.stopForGood(mc, "Selling cancelled.");
       } else if (this.phase == AutoFishClient.Phase.OFF && this.retryAt != 0L) {
          this.stopForGood(mc, "Autofishing off. Press the sell key again to sell.");
@@ -1129,6 +1144,7 @@ public final class AutoFishClient implements ClientModInitializer {
          this.reeledBobber = null;
          this.splashedBobber = null;
          if (sell) {
+            CloudBridge.onAutoSell(this.freeSlots(), fishToSell);
             this.startSelling(mc, true);
          } else if (full) {
             this.stopForGood(mc, "Inventory full and there are no fish to sell. Clear some space and press F8.");
@@ -2498,7 +2514,17 @@ public final class AutoFishClient implements ClientModInitializer {
       this.vendor = null;
       this.vendorRootScreen = null;
       this.nextCleanupSlot = -1;
-      if (this.resumeFishing && this.sellFromWater && this.onVoidIsland(mc) && this.waterEntrySpot != null && this.waterEntryLevel == mc.level) {
+      CloudBridge.onSaleFinished(sold);
+      if (this.resumeFishing) {
+         this.headBack(mc, "Sold " + sold + " fish.");
+      } else {
+         this.stop(mc, "Sold " + sold + " fish.");
+      }
+   }
+
+   /** After a sale (or a trip called off from the dashboard): back to the fishing spot, or into the water on the void island. */
+   private void headBack(Minecraft mc, String done) {
+      if (this.sellFromWater && this.onVoidIsland(mc) && this.waterEntrySpot != null && this.waterEntryLevel == mc.level) {
          // Back to the edge where we went in, and in again.
          this.returnIntoWater = true;
          this.fishingSpot = this.waterEntrySpot.feet();
@@ -2509,19 +2535,17 @@ public final class AutoFishClient implements ClientModInitializer {
          this.resetWalkingPath();
          this.pathLegs = 0;
          this.delay = Human.reaction(8, 18);
-         message(mc, "Sold " + sold + " fish. Walking back into the water.");
-      } else if (this.resumeFishing && this.sellFromWater && this.onVoidIsland(mc)) {
+         message(mc, done + " Walking back into the water.");
+      } else if (this.sellFromWater && this.onVoidIsland(mc)) {
          this.waterBySearch(mc);
-         message(mc, "Sold " + sold + " fish. Looking for a way back into the water.");
-      } else if (this.resumeFishing) {
+         message(mc, done + " Looking for a way back into the water.");
+      } else {
          this.backAtSpot = false;
          this.phase = AutoFishClient.Phase.RETURN;
          this.resetWalkingPath();
          this.pathLegs = 0;
          this.delay = Human.reaction(8, 18);
-         message(mc, "Sold " + sold + " fish. Walking back to your fishing spot.");
-      } else {
-         this.stop(mc, "Sold " + sold + " fish.");
+         message(mc, done + " Walking back to your fishing spot.");
       }
    }
 
@@ -2883,6 +2907,7 @@ public final class AutoFishClient implements ClientModInitializer {
       this.legSearch = null;
       this.shoreSearch = null;
       message(mc, text);
+      CloudBridge.onStopped(text, fishing, this.retryAt != 0L);
    }
 
    private void toggleCoalMining(Minecraft var1) {
@@ -3707,12 +3732,158 @@ public final class AutoFishClient implements ClientModInitializer {
    private static void message(Minecraft mc, String text) {
       SESSION.lastMessage = text;
       SESSION.lastMessageAt = System.nanoTime();
+      CloudBridge.onModMessage(text);
       ControlPanel.log("mod", text);
       // Into the game's own log as well, so a stop can be looked up afterwards.
       LOGGER.info("[World Autofish] {}", text);
       if (mc.player != null) {
          // Straight to the HUD: through the chat listener the mod would read its own words as server messages.
          mc.gui.hud.setOverlayMessage(Component.literal(text), false);
+      }
+   }
+
+   // ---------------------------------------------------------------- World Autofish Cloud
+
+   /**
+    * What the online integration (CloudBridge) may read and ask for. Every action reuses the
+    * routine's own paths: the control page's Start and Sell presses, stopForGood, the retry after a
+    * problem, and the walk back after a sale. Client thread only.
+    */
+   final class CloudAccess implements ModControl {
+      @Override
+      public boolean inWorld() {
+         return hasWorld(Minecraft.getInstance());
+      }
+
+      @Override
+      public String phase() {
+         return AutoFishClient.this.phase.name();
+      }
+
+      @Override
+      public boolean sessionOn() {
+         return AutoFishClient.this.session;
+      }
+
+      @Override
+      public boolean retrying() {
+         return AutoFishClient.this.phase == AutoFishClient.Phase.OFF && AutoFishClient.this.retryAt != 0L;
+      }
+
+      @Override
+      public boolean selling() {
+         return AutoFishClient.this.isSelling();
+      }
+
+      @Override
+      public String doing() {
+         return AutoFishClient.this.doing();
+      }
+
+      @Override
+      public String island() {
+         Minecraft mc = Minecraft.getInstance();
+         return mc.level == null ? null : AutoFishClient.this.islandNameHere(mc);
+      }
+
+      @Override
+      public boolean voidIsland() {
+         Minecraft mc = Minecraft.getInstance();
+         return mc.level != null && AutoFishClient.this.onVoidIsland(mc);
+      }
+
+      @Override
+      public int freeSlots() {
+         return this.ready() ? AutoFishClient.this.freeSlots() : 0;
+      }
+
+      @Override
+      public int fishCount() {
+         return this.ready() ? AutoFishClient.this.countFish(false) : 0;
+      }
+
+      /** The routine has taken the current player over (it does at the start of every tick in a world). */
+      private boolean ready() {
+         Minecraft mc = Minecraft.getInstance();
+         return hasWorld(mc) && AutoFishClient.this.player == mc.player;
+      }
+
+      @Override
+      public void start() {
+         AutoFishClient.this.panelStart = true;
+      }
+
+      @Override
+      public void stopAll(String text) {
+         Minecraft mc = Minecraft.getInstance();
+         if (AutoFishClient.this.phase == AutoFishClient.Phase.MINE_COAL) {
+            AutoFishClient.this.stopForGood(mc, "Coal mining off.");
+         } else {
+            AutoFishClient.this.stopForGood(mc, text);
+         }
+      }
+
+      @Override
+      public void restart() {
+         Minecraft mc = Minecraft.getInstance();
+         if (AutoFishClient.this.phase != AutoFishClient.Phase.OFF || AutoFishClient.this.retryAt != 0L) {
+            AutoFishClient.this.stopForGood(mc, "Restarting from the dashboard.");
+         }
+         // Next tick retry() starts over from the island's landing, as after a problem.
+         AutoFishClient.this.session = true;
+         AutoFishClient.this.retries = 0;
+         AutoFishClient.this.retryAt = Math.max(1L, AutoFishClient.this.clock);
+      }
+
+      @Override
+      public void sell() {
+         AutoFishClient.this.panelSell = 1;
+      }
+
+      @Override
+      public String returnToSpot() {
+         return AutoFishClient.this.cloudReturnToSpot(Minecraft.getInstance());
+      }
+   }
+
+   /** The dashboard's "return to the fishing spot": calls off a selling trip and walks back as after a sale. */
+   private String cloudReturnToSpot(Minecraft mc) {
+      switch (this.phase) {
+         case FISH, FIND_SHORE, TO_SHORE, ENTER_WATER, RETURN -> {
+            // At the spot, or on the way to one already.
+            return null;
+         }
+         case OFF -> {
+            return "Autofishing is off. Use Start: it walks to the fishing spot by itself.";
+         }
+         case MINE_COAL -> {
+            return "Coal mining is on, not autofishing.";
+         }
+         case MULTIPLIER, CRATE -> {
+            return "Busy right now (" + this.doing() + "). Try again in a moment.";
+         }
+         case LEAVE_WATER -> {
+            return "Getting out of the water to sell. Try again in a moment.";
+         }
+         default -> {
+            // On the way to Captain Pinkfin or in his menus.
+            if (this.player == null || this.fishingSpot == null) {
+               return "There is no known fishing spot to go back to.";
+            }
+            if (!this.player.containerMenu.getCarried().isEmpty()) {
+               return "Moving fish in the selling menu right now. Try again in a moment.";
+            }
+            if (this.player.containerMenu != this.player.inventoryMenu) {
+               this.player.closeContainer();
+            }
+            this.vendor = null;
+            this.vendorRootScreen = null;
+            this.nextCleanupSlot = -1;
+            this.settling = false;
+            this.resumeFishing = true;
+            this.headBack(mc, "Selling called off from the dashboard.");
+            return null;
+         }
       }
    }
 

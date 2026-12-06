@@ -276,6 +276,11 @@ public class CloudTests {
       check("chat: money gained, coloured", ChatLines.parse("§a§l+$15.84M"), new ChatLines.MoneyGained(bd("15840000")));
       check("chat: tokens gained", ChatLines.parse("+82,172 TOKENS"), new ChatLines.TokensGained(bd("82172")));
       check("chat: tokens gained, coloured", ChatLines.parse("§6+82,172 §eTOKENS"), new ChatLines.TokensGained(bd("82172")));
+      check("chat: trawler haul", ChatLines.parse("TRAWLER! Your net dragged up 3 catches!"), new ChatLines.Trawler(3L));
+      check("chat: trawler haul, coloured, one catch", ChatLines.parse("§b§lTRAWLER! §7Your net dragged up §f1 §7catch."), new ChatLines.Trawler(1L));
+      check("chat: trawler haul, no end mark", ChatLines.parse("TRAWLER! Your net dragged up 12 catches"), new ChatLines.Trawler(12L));
+      check("chat: trawler of nothing is no catch", ChatLines.parse("TRAWLER! Your net dragged up 0 catches!"), null);
+      check("chat: a player quoting a trawler", ChatLines.parse("[VIP] Alex » TRAWLER! Your net dragged up 3 catches!"), null);
       check("chat: inventory full", ChatLines.parse("Your inventory was full, so your catch dropped at your feet."), new ChatLines.InventoryFull());
       check("chat: docked", ChatLines.parse("Captain Pinkfin has docked at Sakura Island! The ship sails again in 10 minutes."),
          new ChatLines.IslandChanged("Sakura Island", true));
@@ -1893,6 +1898,22 @@ public class CloudTests {
       yes("disabled: switching off disconnects", eventually(() -> backend.conns.get(0).gone && offLink.status().state() == CloudLink.State.DISABLED, 3000L));
       yes("disabled: the switch is saved", eventually(() -> !CloudConfig.load(file).enabled(), 2000L));
       check("disabled: the token is kept for later", off.paired(), true);
+      // A dashboard command's setting, applied on the mod's side while offline.
+      offLink.pollSettingsChange();
+      JsonObject shots = new JsonObject();
+      shots.addProperty("autoScreenshots", false);
+      shots.addProperty("screenshotIntervalSec", 300);
+      offLink.applySettings(shots);
+      CloudSettings applied = offLink.pollSettingsChange();
+      check("local settings: applied and offered once", applied != null && offLink.pollSettingsChange() == null, true);
+      check("local settings: the values", applied == null ? null : applied.autoScreenshots() + " " + applied.screenshotIntervalSec(), "false 300");
+      offLink.applySettings(shots);
+      check("local settings: the same again changes nothing", offLink.pollSettingsChange(), null);
+      yes("local settings: saved for later", eventually(() -> {
+         CloudSettings saved = CloudConfig.load(file).settings();
+         return !saved.autoScreenshots() && saved.screenshotIntervalSec() == 300;
+      }, 2000L));
+      offLink.applySettings(null);
       offLink.close(2000L);
       backend.stop();
 

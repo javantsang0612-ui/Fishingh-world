@@ -21,6 +21,8 @@ if [ -n "$tout" ]; then
   mkdir -p "$tout"
   "$jdk/javac" -proc:none --release 25 -cp "$out:$cp" -d "$tout" $(find "$here/tests" -name '*.java') 2>&1 | grep -v '^Note:\|^Picked up' || true
   "$jdk/java" -cp "$tout:$out:$cp" io.github.worldautofish.OfflineTests 2>&1 | grep -v '^Picked up' | grep -v '^PASS' | tail -15
+  # The game-side glue of the online integration that runs without the game (state, commands, HUD rules).
+  "$jdk/java" -Dmod.src="$here/src" -cp "$tout:$out:$cp" io.github.worldautofish.GlueTests 2>&1 | grep -v '^Picked up' | grep -v '^PASS' | tail -40
   # The cloud package runs outside the game, so it must not use the game's classes.
   if grep -rlE '^import (static )?(net\.minecraft|com\.mojang|net\.fabricmc)\.' "$here/src/io/github/worldautofish/cloud"; then
     echo "The cloud package must not import Minecraft, Mojang or Fabric classes"; exit 1

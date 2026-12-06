@@ -416,6 +416,22 @@ public final class CloudLink {
    }
 
    /**
+    * Changes settings on the mod's side, for a dashboard command the backend also stores (such as
+    * "set_auto_screenshots"): merged like a settings frame from the backend, saved, kept while
+    * offline, and offered once by {@link #pollSettingsChange}. The backend's next settings frame
+    * wins. Any thread; the file is written on the link's thread.
+    */
+   public void applySettings(JsonObject partial) {
+      if (partial == null) {
+         return;
+      }
+      if (this.config.mergeSettings(partial.deepCopy())) {
+         this.settingsVersion.incrementAndGet();
+      }
+      this.run(this.config::saveIfChanged);
+   }
+
+   /**
     * Hands over the current state snapshot (PROTOCOL.md section 3). Only the latest one is kept.
     * The link sends it when it differs from the one sent last, at most once a second, and again
     * every 5 s. The object is turned into text here, so the caller may reuse it afterwards.

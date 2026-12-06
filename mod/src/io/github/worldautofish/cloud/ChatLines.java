@@ -5,8 +5,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Recognises this server's own chat lines: a catch, a sale, money or tokens gained, a full
- * inventory, and the ship reaching another island. Pure functions; any thread.
+ * Recognises this server's own chat lines: a catch, a trawler's haul, a sale, money or tokens
+ * gained, a full inventory, and the ship reaching another island. Pure functions; any thread.
  *
  * <p>Only a line that is exactly one of these messages matches. A player's chat line always
  * starts with the sender ("[100Z] ROSE name » +$5"), so it never does. Where the game tells
@@ -14,6 +14,7 @@ import java.util.regex.Pattern;
  */
 public final class ChatLines {
    private static final Pattern CAUGHT = Pattern.compile("^You caught (.+)!$");
+   private static final Pattern TRAWLER = Pattern.compile("^TRAWLER! Your net dragged up ([\\d,]{1,9}) catch(?:es)?[.!]?$", Pattern.CASE_INSENSITIVE);
    private static final Pattern SOLD = Pattern.compile("^Sold ([\\d,]{1,15}) fish for (\\$\\S+?)(?: \\+ (\\S+?) tokens?)?\\.?$", Pattern.CASE_INSENSITIVE);
    private static final Pattern MONEY = Pattern.compile("^\\+ ?(\\$ ?\\S+)$");
    private static final Pattern TOKENS = Pattern.compile("^\\+ ?(\\S+) tokens?$", Pattern.CASE_INSENSITIVE);
@@ -23,11 +24,15 @@ public final class ChatLines {
    private static final int MAX_LENGTH = 400;
 
    /** One recognised server message. */
-   public sealed interface Line permits Caught, Sold, MoneyGained, TokensGained, InventoryFull, IslandChanged {
+   public sealed interface Line permits Caught, Trawler, Sold, MoneyGained, TokensGained, InventoryFull, IslandChanged {
    }
 
    /** "You caught &lt;thing&gt;!": one catch. */
    public record Caught(String thing) implements Line {
+   }
+
+   /** "TRAWLER! Your net dragged up &lt;n&gt; catches": {@code count} catches at once. */
+   public record Trawler(long count) implements Line {
    }
 
    /** "Sold &lt;n&gt; fish for $&lt;money&gt; + &lt;tokens&gt; tokens." {@code tokens} is null when the line names none. */
@@ -90,6 +95,11 @@ public final class ChatLines {
             return null;
          }
          return new Sold(count.longValue(), money, tokens);
+      }
+      matcher = TRAWLER.matcher(line);
+      if (matcher.matches()) {
+         BigDecimal count = Amounts.parse(matcher.group(1));
+         return count == null || count.signum() <= 0 ? null : new Trawler(count.longValue());
       }
       matcher = CAUGHT.matcher(line);
       if (matcher.matches()) {
