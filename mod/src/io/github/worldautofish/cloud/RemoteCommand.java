@@ -39,7 +39,7 @@ public record RemoteCommand(String id, long seq, String type, JsonObject args, l
 
    /**
     * What is wrong with the text of a "chat" or "command", in words a person can read; null when
-    * it is fine. The rules: 1 to 256 characters, no line breaks or control characters, a chat
+    * it is fine. The rules: 1 to 256 characters, no line breaks, control characters or formatting codes (§), a chat
     * text does not start with a slash, a command text is written without its leading slash.
     */
    public static String textProblem(String type, String text) {
@@ -51,8 +51,11 @@ public record RemoteCommand(String id, long seq, String type, JsonObject args, l
       }
       for (int i = 0; i < text.length(); i++) {
          char c = text.charAt(i);
-         if (Character.isISOControl(c) || c == ' ' || c == ' ' || c == '§') {
+         if (Character.isISOControl(c) || c == ' ' || c == ' ') {
             return "The text contains a line break or a control character.";
+         }
+         if (c == '§') {
+            return "Formatting codes (§) cannot be sent.";
          }
       }
       if (text.startsWith("/")) {

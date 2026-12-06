@@ -226,6 +226,136 @@ describe('login rate limit', () => {
     }
   });
 
+  it('evaluates a burst of parallel wrong passwords no further than the free attempts', async () => {
+    let clock = 0;
+    const t = await startApp({
+      now: () => Date.now() + clock,
+      limits: { loginFreeAttemptsIp: 3, loginFreeAttemptsUser: 3, authPerMin: 1000 },
+    });
+    try {
+      await setupOwner(t);
+      const c = new Client(t.base);
+      const burst = await Promise.all(
+        Array.from({ length: 20 }, () => c.post('/api/auth/login', { username: USERNAME, password: 'wrong password!' })),
+      );
+      const statuses = burst.map((r) => r.status);
+      const checked = statuses.filter((s) => s === 401).length;
+      assert.ok(checked >= 1 && checked <= 3, `at most the 3 free attempts are checked, got ${statuses.join(',')}`);
+      assert.equal(statuses.filter((s) => s === 429).length, 20 - checked, 'the rest is refused unchecked');
+
+      // Once the check is over the next attempt waits for the lock like a sequential one would.
+      for (let i = checked; i < 3; i++) {
+        assert.equal((await c.post('/api/auth/login', { username: USERNAME, password: 'wrong password!' })).status, 401);
+      }
+      assert.equal((await c.post('/api/auth/login', { username: USERNAME, password: PASSWORD })).status, 429);
+      clock += 1100;
+      assert.equal((await c.post('/api/auth/login', { username: USERNAME, password: PASSWORD })).status, 200);
+    } finally {
+      await t.close();
+    }
+  });
+
+  it('evaluates a burst of wrong setup codes no further than the free attempts', async () => {
+    const t = await startApp({ limits: { loginFreeAttemptsIp: 3, authPerMin: 1000 } });
+    try {
+      const c = new Client(t.base);
+      const burst = await Promise.all(
+        Array.from({ length: 20 }, () => c.post('/api/auth/setup', { setupToken: 'not-the-token', username: USERNAME, password: PASSWORD })),
+      );
+      const statuses = burst.map((r) => r.status);
+      const checked = statuses.filter((s) => s === 403).length;
+      assert.ok(checked >= 1 && checked <= 3, `at most the 3 free attempts are checked, got ${statuses.join(',')}`);
+      assert.equal(statuses.filter((s) => s === 429).length, 20 - checked);
+    } finally {
+      await t.close();
+    }
+  });
+
+  it('runs at most two password checks at once per IP', async () => {
+    const t = await startApp({ limits: { loginFreeAttemptsIp: 1000, loginFreeAttemptsUser: 1000, authPerMin: 1000 } });
+    try {
+      await setupOwner(t);
+      const c = new Client(t.base);
+      const burst = await Promise.all(
+        Array.from({ length: 6 }, (_, i) => c.post('/api/auth/login', { username: `user${i}`, password: 'wrong password!' })),
+      );
+      const statuses = burst.map((r) => r.status).sort();
+      assert.deepEqual(statuses, [401, 401, 429, 429, 429, 429]);
+    } finally {
+      await t.close();
+    }
+  });
+
+  it('keeps the long delays on the IP but locks a username for at most a minute', async () => {
+    let clock = 0;
+    const t = await startApp({
+      now: () => Date.now() + clock,
+      limits: { loginFreeAttemptsIp: 1000, loginFreeAttemptsUser: 1, authPerMin: 1000 },
+    });
+    try {
+      await setupOwner(t);
+      const c = new Client(t.base);
+      const wrong = () => c.post('/api/auth/login', { username: USERNAME, password: 'wrong password!' });
+      // 1 s, 2 s, ... 32 s, then 60 s (not 64 s, 128 s ...) however often it fails.
+      const waits: number[] = [];
+      for (let i = 0; i < 9; i++) {
+        assert.equal((await wrong()).status, 401);
+        const locked = await wrong();
+        assert.equal(locked.status, 429);
+        const wait = Number(locked.headers.get('retry-after'));
+        waits.push(wait);
+        clock += wait * 1000 + 100;
+      }
+      assert.deepEqual(waits, [1, 2, 4, 8, 16, 32, 60, 60, 60]);
+      // One more failure: the owner waits at most a minute, then the right password works.
+      assert.equal((await wrong()).status, 401);
+      const owner = await c.post('/api/auth/login', { username: USERNAME, password: PASSWORD });
+      assert.equal(owner.status, 429);
+      assert.ok(owner.body.retryAfterSec <= 60);
+      clock += 60_100;
+      assert.equal((await c.post('/api/auth/login', { username: USERNAME, password: PASSWORD })).status, 200);
+    } finally {
+      await t.close();
+    }
+
+    const t2 = await startApp({
+      now: () => Date.now() + clock,
+      limits: { loginFreeAttemptsIp: 1, loginFreeAttemptsUser: 1000, authPerMin: 1000 },
+    });
+    try {
+      await setupOwner(t2);
+      const c = new Client(t2.base);
+      let wait = 0;
+      for (let i = 0; i < 9; i++) {
+        assert.equal((await c.post('/api/auth/login', { username: `name${i}`, password: 'wrong password!' })).status, 401);
+        wait = Number((await c.post('/api/auth/login', { username: `other${i}`, password: 'x' })).headers.get('retry-after'));
+        clock += wait * 1000 + 100;
+      }
+      assert.equal(wait, 256, 'the IP lock keeps doubling past a minute');
+    } finally {
+      await t2.close();
+    }
+  });
+
+  it('counts percent-encoded API paths against the same limits', async () => {
+    const t = await startApp({ limits: { generalPerMin: 8, authPerMin: 3 } });
+    try {
+      const c = new Client(t.base);
+      const auth: number[] = [];
+      for (const p of ['/%61pi/auth/login', '/api/%61uth/login', '/%61pi/%61uth/login', '/api/auth/login', '/%61pi/auth/login']) {
+        auth.push((await c.post(p, { username: 'x', password: 'y' })).status);
+      }
+      assert.deepEqual(auth, [401, 401, 401, 429, 429]);
+      // Unknown encoded API paths count too: 5 + 3 reach the 8 per minute.
+      const general: number[] = [];
+      for (let i = 0; i < 4; i++) general.push((await c.get('/%61pi/nothing-here')).status);
+      assert.deepEqual(general, [404, 404, 404, 429]);
+      assert.equal((await c.get('/%77s/device')).status, 429, 'and the WebSocket paths');
+    } finally {
+      await t.close();
+    }
+  });
+
   it('limits requests per IP on /api, tighter on auth', async () => {
     const t = await startApp({ limits: { generalPerMin: 12, authPerMin: 3 } });
     try {
@@ -333,6 +463,19 @@ describe('protected routes', () => {
     assert.equal((await evil.get('/api/devices')).status, 200);
     // Nothing was changed by the refused requests.
     assert.equal((await owner.get('/api/devices')).status, 200, 'logout-all from the foreign origin did not happen');
+  });
+
+  it('applies the origin rule to percent-encoded API paths', async () => {
+    const evil = new Client(t.base, 'https://evil.example');
+    evil.cookie = owner.cookie;
+    for (const p of ['/%61pi/settings', '/api/%73ettings', '/%61%70%69/settings']) {
+      const res = await evil.put(p, { allowAnyCommand: true });
+      assert.equal(res.status, 403, p);
+      assert.equal(res.body.error, 'Request refused: wrong origin.');
+    }
+    assert.equal((await owner.get('/api/settings')).body.settings.allowAnyCommand, false, 'nothing was changed');
+    // The same path from our own page works: it is the same route.
+    assert.equal((await owner.put('/%61pi/settings', { forwardChat: true })).status, 200);
   });
 
   it('needs an Origin, or the X-Requested-With header when there is none', async () => {
@@ -447,6 +590,9 @@ describe('with PUBLIC_ORIGIN (https) and a built website', () => {
     const api = await c.get('/api/unknown');
     assert.equal(api.status, 404);
     assert.deepEqual(api.body, { error: 'Not found.' });
+    const encoded = await c.get('/%61pi/unknown');
+    assert.equal(encoded.status, 404, 'an encoded API path is an API path, not a page');
+    assert.deepEqual(encoded.body, { error: 'Not found.' });
     assert.equal((await c.get('/../package.json')).status !== 200 || !(await c.get('/../package.json')).text.includes('world-autofish-server'), true);
   });
 });

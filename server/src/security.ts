@@ -33,13 +33,34 @@ export class RateLimiter {
 /**
  * Failed-login throttle with growing delays, kept per key (an IP or a username).
  * The first `free` failures cost nothing; each one after that locks the key for
- * 1 s, 2 s, 4 s ... up to `maxDelayMs`. A key is forgotten an hour after its last failure.
+ * 1 s, 2 s, 4 s ... up to `maxDelayMs` (or the smaller cap given to `fail`). A key is forgotten
+ * an hour after its last failure.
+ *
+ * Callers count an attempt with `fail` before they await anything and `clear` the key when it
+ * succeeds, so parallel attempts all see each other. `begin`/`end` track the checks still running
+ * per key, so a caller can refuse a burst instead of evaluating it at once.
  */
 export class LoginThrottle {
   private readonly entries = new Map<string, { failures: number; lockedUntil: number; lastFailure: number }>();
+  private readonly running = new Map<string, number>();
   private static readonly FORGET_MS = 60 * 60_000;
 
   constructor(private readonly maxDelayMs: number) {}
+
+  /** Password checks of the key that have started and not ended yet. */
+  pending(key: string): number {
+    return this.running.get(key) ?? 0;
+  }
+
+  begin(key: string): void {
+    this.running.set(key, this.pending(key) + 1);
+  }
+
+  end(key: string): void {
+    const n = this.pending(key) - 1;
+    if (n > 0) this.running.set(key, n);
+    else this.running.delete(key);
+  }
 
   /** Milliseconds the key is still locked for (0 = may try). */
   lockedFor(key: string, now: number): number {
@@ -52,7 +73,7 @@ export class LoginThrottle {
     return Math.max(0, e.lockedUntil - now);
   }
 
-  fail(key: string, free: number, now: number): void {
+  fail(key: string, free: number, now: number, maxDelayMs = this.maxDelayMs): void {
     let e = this.entries.get(key);
     if (!e || now - e.lastFailure > LoginThrottle.FORGET_MS) {
       e = { failures: 0, lockedUntil: 0, lastFailure: now };
@@ -62,7 +83,7 @@ export class LoginThrottle {
     e.lastFailure = now;
     const over = e.failures - free;
     if (over >= 0) {
-      const delay = Math.min(this.maxDelayMs, 1000 * 2 ** Math.min(over, 30));
+      const delay = Math.min(maxDelayMs, this.maxDelayMs, 1000 * 2 ** Math.min(over, 30));
       e.lockedUntil = now + delay;
     }
   }

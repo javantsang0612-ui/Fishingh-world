@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { CommandInfo, CommandsResponse, SettingsResponse } from "@shared/api-types.ts";
 import { api, errorText } from "../lib/api.ts";
-import { live } from "../lib/live.ts";
+import { live, newerCommand } from "../lib/live.ts";
 import { useApi, useNow } from "../lib/useApi.ts";
 import { formatFull, timeAgo } from "../lib/format.ts";
 import { Card, Empty, PageHeader } from "../ui/Card.tsx";
@@ -25,10 +25,11 @@ export default function ControlPage() {
   const history = useApi<CommandsResponse>(device ? `${device.id}:${offset}` : null, (signal) =>
     api.get<CommandsResponse>("/api/commands", { deviceId: device!.id, limit: PAGE, offset }, signal));
 
-  // Pushed command updates replace the loaded rows, so statuses move on without reloading.
+  // Pushed command updates replace the loaded rows, so statuses move on without reloading; a
+  // cached entry never hides a row the backend has as further along (Refresh always corrects).
   const rows = useMemo(() => {
     const items = history.data?.items ?? [];
-    return items.map((c) => snapshot.commands[c.id] ?? c);
+    return items.map((c) => newerCommand(snapshot.commands[c.id], c));
   }, [history.data, snapshot.commands]);
   // A new command shows on the first page as soon as it is sent.
   useEffect(() => live.onMessage((m) => {

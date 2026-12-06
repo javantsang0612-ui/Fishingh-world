@@ -28,6 +28,8 @@ import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.screens.ChatScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.network.chat.Component;
@@ -99,6 +101,9 @@ public final class CloudBridge {
    /** Set by the bridge around its own stops ("dashboard", "pause", "restart"), and by the F8 / F9 keys ("game"). */
    private String stopKind;
    private boolean stopAskedInGame;
+   /** A sale started by hand while autofishing was off (the sell key, the control page) is under way; salesFinished when it began. */
+   private boolean saleOnly;
+   private long saleOnlySales;
    private String lastMessage;
    private long lastMessageAt;
    private String lastForwardedMod;
@@ -381,18 +386,27 @@ public final class CloudBridge {
       boolean world = this.control.inWorld();
       this.connection(mc, world, now);
 
-      boolean running = CloudState.running(this.control.phase());
-      if (running && (!this.wasRunning || this.paused)) {
-         this.error = null;
-         this.endReason = null;
-         if (this.paused) {
-            this.paused = false;
-            this.tracker.setPaused(now, false);
-            this.activity("resumed", "info", "Autofishing resumed.", null);
-         } else if ("retrying".equals(this.lastStatus)) {
-            this.activity("retry", "info", "Starting again by itself.", null);
+      // On the way to another island the routine is off for a moment but carries on there: no start, no stop.
+      boolean moving = CloudState.betweenServers(world, this.control.sessionOn());
+      boolean running = moving ? this.wasRunning : CloudState.running(this.control.phase());
+      if (running && !this.saleOnly && (!this.wasRunning || this.paused)) {
+         String start = CloudState.startActivity(this.control.sessionOn(), this.paused, this.lastStatus);
+         if (start == null) {
+            // A sale started by hand while autofishing was off: not a fishing start, and its end is no problem.
+            this.saleOnly = true;
+            this.saleOnlySales = this.salesFinished;
          } else {
-            this.activity("fishing_started", "info", "Autofishing started.", null);
+            this.error = null;
+            this.endReason = null;
+            switch (start) {
+               case "resumed" -> {
+                  this.paused = false;
+                  this.tracker.setPaused(now, false);
+                  this.activity("resumed", "info", "Autofishing resumed.", null);
+               }
+               case "retry" -> this.activity("retry", "info", "Starting again by itself.", null);
+               default -> this.activity("fishing_started", "info", "Autofishing started.", null);
+            }
          }
       }
       this.sessionEdges(world, now);
@@ -420,8 +434,13 @@ public final class CloudBridge {
          this.nextSecondAt = now + 1000L;
          this.everySecond(mc, world, now);
       }
-      this.wasRunning = CloudState.running(this.control.phase());
-      this.lastStatus = CloudState.status(this.control.phase(), this.control.retrying(), this.paused, this.error != null);
+      if (!CloudState.betweenServers(world, this.control.sessionOn())) {
+         this.wasRunning = CloudState.running(this.control.phase());
+         this.lastStatus = CloudState.status(this.control.phase(), this.control.retrying(), this.paused, this.error != null);
+      }
+      if (!this.wasRunning) {
+         this.saleOnly = false;
+      }
    }
 
    private void keys(Minecraft mc) {
@@ -481,9 +500,10 @@ public final class CloudBridge {
       if (wanted && !this.tracker.sessionOpen()) {
          this.tracker.startSession(now);
          this.endReason = null;
+         // A stop of an earlier session is no reason for this one's end.
+         this.lastStopText = null;
       } else if (!wanted && this.tracker.sessionOpen()) {
-         String reason = this.endReason != null ? this.endReason
-            : !world ? "Disconnected from the server" : this.lastStopText != null ? this.lastStopText : "Stopped";
+         String reason = CloudState.endReason(this.endReason, world, this.lastStopText);
          this.tracker.endSession(now, reason);
          this.endReason = null;
       }
@@ -493,6 +513,11 @@ public final class CloudBridge {
       String phase = this.control.phase();
       boolean retrying = this.control.retrying();
       String detail = this.paused && "OFF".equals(phase) ? "Paused" : this.control.doing();
+      if (CloudState.betweenServers(world, this.control.sessionOn())) {
+         // Still switched on: it looks for the water once the other island is there.
+         phase = CloudState.phaseBetweenServers(phase, retrying);
+         detail = retrying ? detail : "Moving to another island";
+      }
       if (world) {
          int free = this.control.freeSlots();
          String island = this.control.island();
@@ -516,7 +541,10 @@ public final class CloudBridge {
 
       CloudSettings settings = this.link.settings();
       this.shots.world(now, world);
-      if (world && this.capture == null && this.shots.due(now, settings.autoScreenshots(), settings.screenshotIntervalSec())) {
+      // Only while the link to the website is up: with it off, unpaired or disconnected by hand nothing is captured at all.
+      boolean autoShots = CloudState.autoScreenshots(settings.autoScreenshots(), this.link.isStarted(), this.link.config().enabled(),
+         this.link.config().paired());
+      if (world && this.capture == null && this.shots.due(now, autoShots, settings.screenshotIntervalSec())) {
          this.screenshotProblem = this.requestScreenshot("auto", null, now);
          if (this.screenshotProblem != null) {
             this.shots.retrySoon(now, settings.screenshotIntervalSec());
@@ -628,6 +656,13 @@ public final class CloudBridge {
       this.stopAskedInGame = false;
       boolean wasOn = wasFishing || "retrying".equals(this.lastStatus) || "paused".equals(this.lastStatus);
       if (!wasOn) {
+         return;
+      }
+      if (this.saleOnly && kind == null && this.salesFinished != this.saleOnlySales) {
+         // A sale started by hand while autofishing was off is over: autofishing neither stopped
+         // nor went wrong (the "sold" activity told the rest).
+         this.saleOnly = false;
+         this.error = null;
          return;
       }
       this.lastStopText = text;
@@ -785,10 +820,20 @@ public final class CloudBridge {
 
    // ---------------------------------------------------------------- Screenshots
 
-   /** One of the integration's own screens is open (nothing is captured then: it may show the pairing code). */
-   static boolean ownScreenOpen(Minecraft mc) {
+   /**
+    * Why nothing may be captured with the screen open now, or null. Not one of the integration's
+    * own screens (it may show the pairing code), not the chat or a screen typed into (it may show
+    * a password or a private message being typed).
+    */
+   static String screenProblem(Minecraft mc) {
       Screen screen = mc.gui.screen();
-      return screen instanceof CloudSettingsScreen || screen instanceof HudEditScreen;
+      if (screen instanceof CloudSettingsScreen || screen instanceof HudEditScreen) {
+         return "The World Autofish settings screen is open in the game; no screenshot is taken while it is.";
+      }
+      if (screen instanceof ChatScreen || screen != null && screen.getFocused() instanceof EditBox) {
+         return "The chat or a text box is open in the game; no screenshot is taken while it is. Try again in a moment.";
+      }
+      return null;
    }
 
    /** Starts a screenshot. Null when it began, else why it cannot. */
@@ -800,8 +845,9 @@ public final class CloudBridge {
       if (this.capture != null) {
          return "Another screenshot is being taken right now. Try again in a moment.";
       }
-      if (ownScreenOpen(mc)) {
-         return "The World Autofish settings screen is open in the game; no screenshot is taken while it is.";
+      String screenProblem = screenProblem(mc);
+      if (screenProblem != null) {
+         return screenProblem;
       }
       this.capture = new Capture(reason, commandId, now);
       this.framesWithoutHud = 0;
@@ -820,9 +866,9 @@ public final class CloudBridge {
          return;
       }
       c.ticks++;
-      if (!world || ownScreenOpen(mc)) {
-         this.captureEnded(c, false, null, !world ? "Minecraft left the world before the screenshot was taken."
-            : "The World Autofish settings screen was opened; no screenshot is taken while it is.");
+      String screenProblem = world ? screenProblem(mc) : null;
+      if (!world || screenProblem != null) {
+         this.captureEnded(c, false, null, !world ? "Minecraft left the world before the screenshot was taken." : screenProblem);
          return;
       }
       boolean hudDrawn = this.hud.visible && !mc.gui.hud.isHidden();
@@ -991,6 +1037,11 @@ public final class CloudBridge {
       @Override
       public void start() {
          CloudBridge.this.control.start();
+      }
+
+      @Override
+      public void cancelQueued() {
+         CloudBridge.this.control.cancelQueued();
       }
 
       @Override

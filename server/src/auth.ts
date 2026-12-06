@@ -77,6 +77,13 @@ const passwordChangeSchema = z.object({
   newPassword: passwordSchema,
 });
 
+/** One throttle key an attempt counts against. */
+interface AttemptKey {
+  key: string;
+  free: number;
+  maxDelayMs?: number;
+}
+
 export class AuthService {
   /** Made at boot when SETUP_TOKEN is unset and no owner exists; printed once in the log. */
   private bootSetupCode: string | null = null;
@@ -185,15 +192,41 @@ export class AuthService {
     return timingSafeEqualStr(given, expected);
   }
 
+  /**
+   * Starts a check of a secret (password, setup code). Refused while a key is locked or already
+   * has `loginMaxPendingChecks` checks running. Otherwise the attempt is counted as a failure right
+   * away, before anything is awaited, so a burst of parallel attempts cannot all pass the lock
+   * check; the caller clears the keys when the secret was right. Returns the function that marks
+   * the check as finished.
+   */
+  private startAttempt(keys: AttemptKey[], now: number): () => void {
+    const t = this.throttle;
+    const locked = Math.max(0, ...keys.map((k) => t.lockedFor(k.key, now)));
+    if (locked > 0) throw tooMany(locked);
+    if (keys.some((k) => t.pending(k.key) >= this.ctx.limits.loginMaxPendingChecks)) throw tooMany(1000);
+    for (const k of keys) {
+      t.fail(k.key, k.free, now, k.maxDelayMs);
+      t.begin(k.key);
+    }
+    return () => {
+      for (const k of keys) t.end(k.key);
+    };
+  }
+
   async setup(body: z.infer<typeof setupSchema>, req: FastifyRequest): Promise<{ userId: string; username: string }> {
     const ipKey = `ip:${req.ip}`;
     const now = this.ctx.now();
     const locked = this.throttle.lockedFor(ipKey, now);
     if (locked > 0) throw tooMany(locked);
-    if (await this.hasUser()) throw new HttpError(409, 'The owner account already exists. Sign in instead.');
-    if (!this.setupTokenMatches(body.setupToken)) {
-      this.throttle.fail(ipKey, this.ctx.limits.loginFreeAttemptsIp, now);
-      throw new HttpError(403, 'The setup code is not correct.');
+    // Known without a query once the owner exists (init and setup set it).
+    if (this.userExists) throw new HttpError(409, 'The owner account already exists. Sign in instead.');
+    const done = this.startAttempt([{ key: ipKey, free: this.ctx.limits.loginFreeAttemptsIp }], now);
+    try {
+      if (await this.hasUser()) throw new HttpError(409, 'The owner account already exists. Sign in instead.');
+      if (!this.setupTokenMatches(body.setupToken)) throw new HttpError(403, 'The setup code is not correct.');
+      this.throttle.clear(ipKey);
+    } finally {
+      done();
     }
     const id = uuid();
     const hash = await hashPassword(body.password);
@@ -220,23 +253,30 @@ export class AuthService {
     const now = this.ctx.now();
     const ipKey = `ip:${req.ip}`;
     const userKey = `user:${body.username.toLowerCase().slice(0, 64)}`;
-    const locked = Math.max(this.throttle.lockedFor(ipKey, now), this.throttle.lockedFor(userKey, now));
-    if (locked > 0) throw tooMany(locked);
-
-    const user = await this.ctx.db.one<{ id: string; username: string; password_hash: string }>(
-      'SELECT id, username, password_hash FROM users WHERE username_lower = $1',
-      [body.username.toLowerCase()],
+    const { loginFreeAttemptsIp, loginFreeAttemptsUser, loginUserMaxDelayMs } = this.ctx.limits;
+    // The long delays stay on the IP. The username lock is short, so failures sent by someone else
+    // cannot keep the owner out for long.
+    const done = this.startAttempt(
+      [
+        { key: ipKey, free: loginFreeAttemptsIp },
+        { key: userKey, free: loginFreeAttemptsUser, maxDelayMs: loginUserMaxDelayMs },
+      ],
+      now,
     );
-    // Always one scrypt run, so an unknown user and a wrong password look the same.
-    const passwordOk = await verifyPassword(body.password, user?.password_hash ?? this.dummyHash);
-    if (!user || !passwordOk) {
-      this.throttle.fail(ipKey, this.ctx.limits.loginFreeAttemptsIp, now);
-      this.throttle.fail(userKey, this.ctx.limits.loginFreeAttemptsUser, now);
-      throw new HttpError(401, 'Wrong username or password.');
+    try {
+      const user = await this.ctx.db.one<{ id: string; username: string; password_hash: string }>(
+        'SELECT id, username, password_hash FROM users WHERE username_lower = $1',
+        [body.username.toLowerCase()],
+      );
+      // Always one scrypt run, so an unknown user and a wrong password look the same.
+      const passwordOk = await verifyPassword(body.password, user?.password_hash ?? this.dummyHash);
+      if (!user || !passwordOk) throw new HttpError(401, 'Wrong username or password.');
+      this.throttle.clear(ipKey);
+      this.throttle.clear(userKey);
+      return { userId: user.id, username: user.username };
+    } finally {
+      done();
     }
-    this.throttle.clear(ipKey);
-    this.throttle.clear(userKey);
-    return { userId: user.id, username: user.username };
   }
 
   async logout(sessionKey: string): Promise<void> {
@@ -260,14 +300,17 @@ export class AuthService {
   async changePassword(auth: AuthInfo, body: z.infer<typeof passwordChangeSchema>, req: FastifyRequest): Promise<void> {
     const now = this.ctx.now();
     const ipKey = `ip:${req.ip}`;
-    const locked = this.throttle.lockedFor(ipKey, now);
-    if (locked > 0) throw tooMany(locked);
-    const user = await this.ctx.db.one<{ password_hash: string }>('SELECT password_hash FROM users WHERE id = $1', [
-      auth.userId,
-    ]);
-    if (!user || !(await verifyPassword(body.currentPassword, user.password_hash))) {
-      this.throttle.fail(ipKey, this.ctx.limits.loginFreeAttemptsIp, now);
-      throw new HttpError(403, 'The current password is not correct.');
+    const done = this.startAttempt([{ key: ipKey, free: this.ctx.limits.loginFreeAttemptsIp }], now);
+    try {
+      const user = await this.ctx.db.one<{ password_hash: string }>('SELECT password_hash FROM users WHERE id = $1', [
+        auth.userId,
+      ]);
+      if (!user || !(await verifyPassword(body.currentPassword, user.password_hash))) {
+        throw new HttpError(403, 'The current password is not correct.');
+      }
+      this.throttle.clear(ipKey);
+    } finally {
+      done();
     }
     const hash = await hashPassword(body.newPassword);
     await this.ctx.db.query('UPDATE users SET password_hash = $2, password_changed_at = $3 WHERE id = $1', [

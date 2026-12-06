@@ -264,6 +264,7 @@ describe('commands', () => {
       ['bell\u0007', /line breaks or control characters/],
       ['sep arator', /line breaks or control characters/],
       ['tab\there', /line breaks or control characters/],
+      ['\u00a7cred text', /^Formatting codes \(\u00a7\) cannot be sent\.$/],
       ['/gamemode creative', /must not start with "\/"/],
       ['  /spawn', /must not start with "\/"/],
     ];
@@ -434,6 +435,11 @@ describe('server commands: allowed and dangerous lists', () => {
     const slash = await cmd('/fishing');
     assert.equal(slash.status, 400);
     assert.equal(slash.body.error, 'Type the command without the leading slash.');
+
+    // The formatting sign is refused here, not sent to a mod that must refuse it.
+    const formatted = await cmd('msg Steve \u00a7ahi');
+    assert.equal(formatted.status, 400);
+    assert.equal(formatted.body.error, 'Formatting codes (\u00a7) cannot be sent.');
 
     const unknown = await cmd('op SimPlayer');
     assert.equal(unknown.status, 400);

@@ -977,6 +977,8 @@ public class CloudTests {
       yes("command text: too long", RemoteCommand.textProblem("chat", "x".repeat(257)) != null && RemoteCommand.textProblem("chat", "x".repeat(256)) == null);
       yes("command text: line break", RemoteCommand.textProblem("chat", "a\nb") != null);
       yes("command text: control character", RemoteCommand.textProblem("command", "a\u0007b") != null);
+      check("command text: a formatting code", RemoteCommand.textProblem("chat", "\u00a7cred"), "Formatting codes (\u00a7) cannot be sent.");
+      check("command text: a formatting code in a command", RemoteCommand.textProblem("command", "msg bob \u00a7lhi"), "Formatting codes (\u00a7) cannot be sent.");
       yes("command text: chat starting with a slash", RemoteCommand.textProblem("chat", "/op me") != null);
       yes("command text: command with a leading slash", RemoteCommand.textProblem("command", "/fishing") != null);
       check("command types", RemoteCommand.TYPES.size(), 12);
@@ -1855,6 +1857,9 @@ public class CloudTests {
       CloudConfig config = pairedConfig(folder, deadPort);
       EventBuffer buffer = EventBuffer.open(folder.resolve(EventBuffer.FILE_NAME));
       CloudLink link = new CloudLink(config, buffer, "1.15.0", "t", fast());
+      check("not started: the link says so", link.isStarted(), false);
+      CloudLink.ScreenshotResult early = get(link.uploadScreenshot(gradient(64, 64), 64, 64, new JsonObject()));
+      check("not started: an upload is refused at once, paired or not", early.ok() + " " + early.message(), "false The website connection is not set up.");
       boolean threw = false;
       long seq = 0L;
       try {
@@ -1866,9 +1871,15 @@ public class CloudTests {
       }
       yes("unreachable: the link is offline", eventually(() -> link.status().state() == CloudLink.State.OFFLINE, 5000L));
       check("unreachable: the reason in plain words", link.status().lastError(), "The backend cannot be reached.");
+      check("unreachable: the link is started", link.isStarted(), true);
       check("unreachable: nothing was thrown and the event is kept", threw + " " + seq + " " + buffer.size(), "false 1 1");
       CloudLink.ScreenshotResult shot = get(link.uploadScreenshot(gradient(64, 64), 64, 64, new JsonObject()));
       check("unreachable: an upload fails after its attempts, in words", shot.ok() + " " + shot.message(), "false The upload failed after 3 attempts. The backend cannot be reached.");
+      link.stop();
+      CloudLink.ScreenshotResult stopped = get(link.uploadScreenshot(gradient(64, 64), 64, 64, new JsonObject()));
+      check("disconnected by hand: the link is stopped and an upload is refused", link.isStarted() + " " + stopped.ok() + " " + stopped.message(),
+         "false false The website connection is not set up.");
+      link.start();
       yes("unreachable: the event reaches the disk all the same", eventually(() -> {
          try {
             return Files.readString(folder.resolve(EventBuffer.FILE_NAME)).contains("\"money\":\"1\"");

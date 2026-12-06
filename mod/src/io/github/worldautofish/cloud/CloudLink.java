@@ -293,6 +293,11 @@ public final class CloudLink {
       this.ticking = this.loop.scheduleWithFixedDelay(this::tick, 0L, this.timing.tickMs, TimeUnit.MILLISECONDS);
    }
 
+   /** Whether the link was started and not stopped since (the settings screen's Disconnect stops it). */
+   public boolean isStarted() {
+      return this.started;
+   }
+
    /** Stops the link: the socket is closed and what is unsaved is written, on the link's thread. {@link #start} starts it again. */
    public synchronized void stop() {
       if (!this.started) {
@@ -726,7 +731,8 @@ public final class CloudLink {
       CompletableFuture<ScreenshotResult> future = new CompletableFuture<>();
       String token = this.config.token();
       String url = this.config.backendUrl();
-      if (this.closed || !this.config.enabled() || token == null || CloudConfig.urlProblem(url) != null) {
+      if (this.closed || !this.started || !this.config.enabled() || token == null || CloudConfig.urlProblem(url) != null) {
+         // Also after the settings screen's Disconnect: nothing goes to the backend then.
          future.complete(new ScreenshotResult(false, null, "The website connection is not set up."));
          return future;
       }

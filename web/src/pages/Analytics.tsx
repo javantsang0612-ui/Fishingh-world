@@ -4,7 +4,7 @@ import type { PeriodsResponse, SeriesPoint, SeriesResponse, SessionDetailRespons
 import { api, apiUrl } from "../lib/api.ts";
 import { useLive } from "../lib/live.ts";
 import { useApi } from "../lib/useApi.ts";
-import { combinedValue, toNumber } from "../lib/decimal.ts";
+import { combinedValue } from "../lib/decimal.ts";
 import {
   displayZone, formatAmount, formatCount, formatDate, formatDayTime, formatDuration, formatExact, formatMoney, formatPercent,
 } from "../lib/format.ts";
@@ -17,7 +17,7 @@ import type { TimePoint } from "../charts/TimeChart.tsx";
 import { SERIES } from "../charts/theme.ts";
 import { RANGE_MS, RangePicker } from "../features/range.tsx";
 import type { Range } from "../features/range.tsx";
-import { hasRate, plotEarnings } from "../features/earnings.ts";
+import { hasRate, plotEarnings, ratePoints } from "../features/earnings.ts";
 
 const BUCKET_MS: Record<string, number> = { minute: 60_000, "5min": 300_000, "15min": 900_000, hour: 3_600_000, day: 86_400_000, week: 604_800_000, month: 2_592_000_000 };
 /** Minutes for a time axis: seconds under a minute, one decimal under ten, so ticks stay distinct. */
@@ -68,12 +68,10 @@ export default function AnalyticsPage() {
 
   const points = series.data?.points ?? [];
   const bucket = series.data?.bucket ?? "hour";
-  const perHourFactor = 3_600_000 / (BUCKET_MS[bucket] ?? 3_600_000);
   const showCombined = hasRate(rate);
   const cumulative = plotEarnings(points, rate, true);
-  const rateData: TimePoint[] = points.map((p) => ({
-    t: p.t, money: toNumber(p.money) * perHourFactor, tokens: toNumber(p.tokens) * perHourFactor, fish: p.fish * perHourFactor,
-  }));
+  // Per hour over the part of each bucket inside the range: the first and the running bucket are only partly in it.
+  const rateData: TimePoint[] = series.data ? ratePoints(points, series.data.from, series.data.to, BUCKET_MS[bucket] ?? 3_600_000) : [];
   const timeData: TimePoint[] = points.map((p) => ({ t: p.t, active: p.activeSec / 60, idle: p.idleSec / 60, fishing: p.fishingSec / 60 }));
   const salesData: TimePoint[] = points.map((p) => ({ t: p.t, sales: p.sales }));
   const bucketMs = BUCKET_MS[bucket];
@@ -155,7 +153,7 @@ export default function AnalyticsPage() {
             </ChartCard>
             <ChartCard title="Sales" hint={`Times the inventory was sold, per ${BUCKET_WORD[bucket]}`} loading={series.loading} error={series.error}
               data={salesData} series={[{ key: "sales", label: "Sales", color: SERIES.combined }]} formatCell={(v) => String(v)}>
-              <TimeChart data={salesData} kind="bar" bucketMs={bucketMs} formatValue={(v) => String(Math.round(v))}
+              <TimeChart data={salesData} kind="bar" integer bucketMs={bucketMs} formatValue={(v) => String(Math.round(v))}
                 series={[{ key: "sales", label: "Sales", color: SERIES.combined }]} />
             </ChartCard>
             <ChartCard title="Fishing activity" hint={`Minutes of fishing per ${BUCKET_WORD[bucket]}`} loading={series.loading} error={series.error}

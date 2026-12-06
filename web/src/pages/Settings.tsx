@@ -76,7 +76,8 @@ function EarningsSettings({ settings }: { settings: Settings }) {
   const [moneyLabel, setMoneyLabel] = useState(settings.moneyLabel);
   const [tokenLabel, setTokenLabel] = useState(settings.tokenLabel);
   const reset = () => { setRate(settings.tokenRate); setSource(settings.earningsSource); setMoneyLabel(settings.moneyLabel); setTokenLabel(settings.tokenLabel); };
-  useEffect(reset, [settings]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Only this card's own stored values re-base it: a reconnect or another card's save leaves unsaved input alone.
+  useEffect(reset, [settings.tokenRate, settings.earningsSource, settings.moneyLabel, settings.tokenLabel]); // eslint-disable-line react-hooks/exhaustive-deps
   const cleanRate = rate.replace(/[,_\s]/g, "");
   const rateOk = parseDecimal(cleanRate) !== null && !cleanRate.startsWith("-");
   const dirty = cleanRate !== settings.tokenRate || source !== settings.earningsSource || moneyLabel !== settings.moneyLabel || tokenLabel !== settings.tokenLabel;
@@ -130,7 +131,7 @@ function ScreenshotSettings({ settings }: { settings: Settings }) {
   const [interval, setInterval] = useState(settings.screenshotIntervalSec);
   const [retention, setRetention] = useState(String(settings.screenshotRetentionDays));
   const reset = () => { setAuto(settings.autoScreenshots); setInterval(settings.screenshotIntervalSec); setRetention(String(settings.screenshotRetentionDays)); };
-  useEffect(reset, [settings]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(reset, [settings.autoScreenshots, settings.screenshotIntervalSec, settings.screenshotRetentionDays]); // eslint-disable-line react-hooks/exhaustive-deps
   const days = Number(retention);
   const ok = /^\d+$/.test(retention) && days >= 1 && days <= 365;
   const dirty = auto !== settings.autoScreenshots || interval !== settings.screenshotIntervalSec || days !== settings.screenshotRetentionDays;
@@ -160,7 +161,10 @@ function ChatSettings({ settings }: { settings: Settings }) {
     setForward(settings.forwardChat); setAllowAny(settings.allowAnyCommand); setAllowed(settings.allowedCommands.join(", "));
     setDangerous(settings.dangerousCommands.join(", ")); setChatDays(String(settings.chatRetentionDays)); setActivityDays(String(settings.activityRetentionDays));
   };
-  useEffect(reset, [settings]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(reset, [
+    settings.forwardChat, settings.allowAnyCommand, settings.allowedCommands.join(","), settings.dangerousCommands.join(","),
+    settings.chatRetentionDays, settings.activityRetentionDays,
+  ]); // eslint-disable-line react-hooks/exhaustive-deps
   const list = (text: string) => text.split(/[,\n]/).map((s) => s.trim().replace(/^\/+/, "").toLowerCase()).filter(Boolean);
   const daysOk = (t: string, max: number) => /^\d+$/.test(t) && Number(t) >= 1 && Number(t) <= max;
   const ok = daysOk(chatDays, 365) && daysOk(activityDays, 3650);
@@ -204,8 +208,9 @@ function NotificationSettings({ settings }: { settings: Settings }) {
   const [webhook, setWebhook] = useState("");
   const [permission, setPermission] = useState(notificationPermission());
   const [testing, setTesting] = useState(false);
-  useEffect(() => setKinds(settings.notifications.kinds), [settings]);
-  const dirty = JSON.stringify(kinds) !== JSON.stringify(settings.notifications.kinds);
+  const storedKinds = JSON.stringify(settings.notifications.kinds);
+  useEffect(() => setKinds(settings.notifications.kinds), [storedKinds]); // eslint-disable-line react-hooks/exhaustive-deps
+  const dirty = JSON.stringify(kinds) !== storedKinds;
   const set = (kind: ActivityKind, patch: Partial<NotificationKindSettings>) => setKinds((old) => ({ ...old, [kind]: { ...old[kind], ...patch } }));
   const test = async () => {
     setTesting(true);
@@ -307,7 +312,7 @@ function TimeSettings({ settings }: { settings: Settings }) {
         )}
       </Field>
       <SaveRow busy={busy} dirty={tz !== settings.timezone} onReset={() => setTz(settings.timezone)}
-        onSave={() => void save({ timezone: tz }).then((s) => s && live.reconnectNow())} />
+        onSave={() => void save({ timezone: tz }).then((s) => s && live.applySettings(s))} />
     </Card>
   );
 }

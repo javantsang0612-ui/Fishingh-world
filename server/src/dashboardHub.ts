@@ -1,8 +1,9 @@
 // The dashboard WebSocket (/ws/dashboard): live pushes to the signed-in owner's browser.
 //
 // Authenticated by the session cookie, refused for a foreign Origin, closed with 4401 when the
-// session ends. Heartbeat as on the device socket: ping after 10 s of silence, pong back, a
-// socket that delivered nothing for 30 s is dropped.
+// session ends or the handshake carried none. Fresh totals go out once a minute. Heartbeat as on
+// the device socket: ping after 10 s of silence, pong back, a socket that delivered nothing for
+// 30 s is dropped.
 
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { RawData, WebSocket } from 'ws';
@@ -21,6 +22,8 @@ interface DashConn {
   userId: string;
   sessionKey: string;
   tz: string;
+  /** The device the dashboard shows (its init message), or null. */
+  deviceId: string | null;
   lastRecv: number;
   lastSent: number;
   lastSessionCheck: number;
@@ -35,16 +38,22 @@ interface Accepted {
   device: DeviceRow | null;
 }
 
-const accepted = new WeakMap<FastifyRequest, Accepted>();
+/** Null: the handshake had no valid session (the socket is opened and closed with 4401). */
+const accepted = new WeakMap<FastifyRequest, Accepted | null>();
 
 export class DashboardHub {
   private readonly conns = new Set<DashConn>();
   private readonly totalsTimers = new Map<string, NodeJS.Timeout>();
   private timer: NodeJS.Timeout | null = null;
+  /** The totalsRefreshMs period last seen by tick, and whether a refresh is running. */
+  private refreshPeriod: number | null = null;
+  private refreshing = false;
 
   constructor(private readonly ctx: Ctx) {}
 
   start(): void {
+    // The first refresh comes at the next period boundary; until then the init message is fresh.
+    this.refreshPeriod = Math.floor(this.ctx.now() / this.ctx.timings.totalsRefreshMs);
     const every = Math.max(50, Math.min(1000, Math.floor(this.ctx.timings.heartbeatIdleMs / 4)));
     this.timer = setInterval(() => this.tick(), every);
     this.timer.unref();
@@ -62,13 +71,27 @@ export class DashboardHub {
       if (typeof origin !== 'string' || !originMatches(this.ctx.config, req, origin)) {
         throw new HttpError(403, 'Request refused: wrong origin.');
       }
+      // A refused handshake reaches a browser only as close code 1006, which reads as "server
+      // away, try again". A missing or ended sign-in is answered after the upgrade with 4401
+      // instead, which the website reads as "signed out".
       const auth = await this.ctx.auth.authenticate(req);
-      if (!auth) throw new HttpError(401, 'Not signed in.');
+      if (!auth) {
+        accepted.set(req, null);
+        return;
+      }
       const q = req.query as Record<string, unknown>;
+      let tz: string;
+      try {
+        tz = await this.ctx.settings.timezoneFor(auth.userId, q.tz);
+      } catch (err) {
+        // An unknown ?tz= would be refused on every retry: use the account's zone instead.
+        if (!(err instanceof HttpError)) throw err;
+        tz = await this.ctx.settings.timezoneFor(auth.userId, undefined);
+      }
       accepted.set(req, {
         userId: auth.userId,
         sessionKey: auth.sessionKey,
-        tz: await this.ctx.settings.timezoneFor(auth.userId, q.tz),
+        tz,
         device: await resolveDevice(this.ctx, auth.userId, q.deviceId),
       });
     };
@@ -89,6 +112,7 @@ export class DashboardHub {
       userId: a.userId,
       sessionKey: a.sessionKey,
       tz: a.tz,
+      deviceId: a.device?.id ?? null,
       lastRecv: now,
       lastSent: now,
       lastSessionCheck: now,
@@ -193,6 +217,28 @@ export class DashboardHub {
     }
   }
 
+  /**
+   * Fresh totals for every open dashboard that shows a device, one query set per device and
+   * time zone. Runs once per totalsRefreshMs period, aligned to the clock: every zone's midnight
+   * falls on a whole minute, so "today" starts over right after it.
+   */
+  private async refreshTotals(): Promise<void> {
+    const groups = new Map<string, { deviceId: string; tz: string; conns: DashConn[] }>();
+    for (const conn of this.conns) {
+      if (conn.deviceId === null || conn.ws.readyState !== conn.ws.OPEN) continue;
+      const key = `${conn.deviceId} ${conn.tz}`;
+      const group = groups.get(key) ?? { deviceId: conn.deviceId, tz: conn.tz, conns: [] };
+      group.conns.push(conn);
+      groups.set(key, group);
+    }
+    for (const { deviceId, tz, conns } of groups.values()) {
+      if (this.timer === null) return; // stopped
+      const totals = await liveTotals(this.ctx, deviceId, tz);
+      const raw = JSON.stringify({ t: 'totals', deviceId, ...totals } satisfies DashboardServerMessage);
+      for (const conn of conns) this.deliver(conn, raw);
+    }
+  }
+
   /** The session ended (sign-out, expiry): its dashboards are closed. */
   closeSession(sessionKey: string): void {
     for (const conn of this.conns) {
@@ -211,7 +257,20 @@ export class DashboardHub {
 
   private tick(): void {
     const now = this.ctx.now();
-    const { heartbeatIdleMs, heartbeatDeadMs, sessionTouchMs } = this.ctx.timings;
+    const { heartbeatIdleMs, heartbeatDeadMs, sessionTouchMs, totalsRefreshMs } = this.ctx.timings;
+    const period = Math.floor(now / totalsRefreshMs);
+    if (period !== this.refreshPeriod) {
+      this.refreshPeriod = period;
+      // A refresh still running (slow database) covers this period as well.
+      if (this.conns.size > 0 && !this.refreshing) {
+        this.refreshing = true;
+        this.refreshTotals()
+          .catch((err) => this.ctx.log.error({ err }, 'Could not refresh dashboard totals'))
+          .finally(() => {
+            this.refreshing = false;
+          });
+      }
+    }
     for (const conn of this.conns) {
       if (conn.ws.readyState !== conn.ws.OPEN) continue;
       if (now - conn.lastRecv >= heartbeatDeadMs) {

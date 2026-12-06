@@ -3,6 +3,7 @@ import { Search } from "lucide-react";
 import { ACTIVITY_KINDS } from "@shared/api-types.ts";
 import type { ActivityItem, ActivityLevel, ActivityResponse } from "@shared/api-types.ts";
 import { api, apiUrl, errorText } from "../lib/api.ts";
+import { zoneDayRange } from "../lib/format.ts";
 import { live, useLive } from "../lib/live.ts";
 import { Card, Empty, PageHeader } from "../ui/Card.tsx";
 import { Button } from "../ui/Button.tsx";
@@ -24,13 +25,8 @@ export default function ActivityPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const range = (() => {
-    if (!day) return { from: undefined, to: undefined };
-    const start = new Date(`${day}T00:00`);
-    const end = new Date(start);
-    end.setDate(end.getDate() + 1);
-    return { from: start.getTime(), to: end.getTime() };
-  })();
+  // A day filter is a calendar day in the display zone, the zone every time here is shown in.
+  const range = (day ? zoneDayRange(day) : null) ?? { from: undefined, to: undefined };
   const filters = { deviceId: device?.id, kinds: kind || undefined, level: level || undefined, q: query || undefined, from: range.from, to: range.to };
 
   const load = useCallback(async (before: string | null) => {

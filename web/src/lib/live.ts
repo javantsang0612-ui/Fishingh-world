@@ -1,8 +1,10 @@
 import { useSyncExternalStore } from "react";
 import { WS_CLOSE } from "@shared/api-types.ts";
 import type {
-  ActivityItem, ChatItem, CommandInfo, DashboardServerMessage, DeviceInfo, DeviceState, Overview, ScreenshotInfo, Settings,
+  ActivityItem, ChatItem, CommandInfo, CommandsResponse, DashboardServerMessage, DeviceInfo, DeviceState, MeResponse, Overview,
+  ScreenshotInfo, Settings,
 } from "@shared/api-types.ts";
+import { ApiError, api } from "./api.ts";
 import { displayZone, setDisplayZone } from "./format.ts";
 
 /** How the browser's link to the backend stands. */
@@ -30,13 +32,18 @@ type MessageListener = (message: DashboardServerMessage) => void;
 const MAX_CHAT = 500;
 const PING_AFTER_MS = 10_000;
 const DEAD_AFTER_MS = 30_000;
+/**
+ * After this many connects in a row that closed before 'init' (a 1006 from a proxy, say), ask
+ * the backend whether the sign-in is still valid, in case the 4401 close never reached us.
+ */
+const CHECK_SIGN_IN_AFTER = 3;
 
 /**
  * The browser's end of /ws/dashboard: one socket for the whole app. It reconnects with growing
  * waits, sends a ping when the line has been quiet, and drops a socket that has gone silent, so
  * nothing on screen is presented as live once it no longer is.
  */
-class LiveStore {
+export class LiveStore {
   private snapshot: LiveSnapshot = {
     link: "stopped", linkLostAt: null, retryAt: null, overview: null, clockOffset: 0, commands: {}, chat: [],
   };
@@ -50,6 +57,10 @@ class LiveStore {
   private lastSent = 0;
   private running = false;
   private onSignedOut: (() => void) | null = null;
+  /** The zone the current socket was opened with: the backend cuts "today" in it. */
+  private openedZone: string | null = null;
+  /** Connects in a row that closed before their 'init'. */
+  private failedOpens = 0;
 
   getSnapshot = (): LiveSnapshot => this.snapshot;
 
@@ -69,6 +80,7 @@ class LiveStore {
     if (this.running) return;
     this.running = true;
     this.attempt = 0;
+    this.failedOpens = 0;
     this.set({ link: "connecting" });
     this.connect();
     document.addEventListener("visibilitychange", this.onVisible);
@@ -103,6 +115,15 @@ class LiveStore {
     }
   }
 
+  /**
+   * Settings this tab just saved: the display zone follows them at once, and the socket is
+   * opened again if the backend now cuts days in another zone than the one it was opened with.
+   */
+  applySettings(settings: Settings): void {
+    setDisplayZone(settings.timezone);
+    if (this.running && this.socket && this.openedZone !== null && !sameZone(this.openedZone, displayZone())) this.reopen();
+  }
+
   /** A command the page just sent: shown at once, before the push about it arrives. */
   noteCommand(command: CommandInfo): void {
     this.upsertCommand(command);
@@ -122,7 +143,8 @@ class LiveStore {
   private connect(): void {
     this.retryTimer = null;
     const scheme = location.protocol === "https:" ? "wss:" : "ws:";
-    const url = `${scheme}//${location.host}/ws/dashboard?tz=${encodeURIComponent(displayZone())}`;
+    const zone = displayZone();
+    const url = `${scheme}//${location.host}/ws/dashboard?tz=${encodeURIComponent(zone)}`;
     let socket: WebSocket;
     try {
       socket = new WebSocket(url);
@@ -131,6 +153,8 @@ class LiveStore {
       return;
     }
     this.socket = socket;
+    this.openedZone = zone;
+    let gotInit = false;
     socket.onopen = () => {
       this.lastRecv = Date.now();
       this.lastSent = Date.now();
@@ -144,6 +168,7 @@ class LiveStore {
       } catch {
         return;
       }
+      if (message.t === "init") gotInit = true;
       this.handle(message);
     };
     socket.onclose = (event) => {
@@ -156,8 +181,41 @@ class LiveStore {
         return;
       }
       if (!this.running) return;
+      if (!gotInit) {
+        this.failedOpens += 1;
+        if (this.failedOpens % CHECK_SIGN_IN_AFTER === 0) void this.checkSignIn();
+      }
       this.scheduleRetry();
     };
+  }
+
+  /** Opens a new socket at once, without showing the link as lost (the old one is dropped quietly). */
+  private reopen(): void {
+    const socket = this.socket;
+    this.socket = null;
+    this.clearTimers();
+    if (socket) {
+      socket.onclose = null;
+      socket.onmessage = null;
+      socket.close(1000);
+    }
+    this.connect();
+  }
+
+  /** Connects keep failing before 'init': if the sign-in has gone, show the sign-in page instead of retrying forever. */
+  private async checkSignIn(): Promise<void> {
+    let signedIn: boolean;
+    try {
+      const me = await api.get<MeResponse>("/api/auth/me");
+      signedIn = me.user !== null;
+    } catch (error) {
+      // Unreachable or failing: that is a connection problem, so keep retrying.
+      if (!(error instanceof ApiError && error.status === 401)) return;
+      signedIn = false;
+    }
+    if (signedIn || !this.running) return;
+    this.stop("signed_out");
+    this.onSignedOut?.();
   }
 
   private scheduleRetry(): void {
@@ -212,13 +270,20 @@ class LiveStore {
         break;
       case "init": {
         this.attempt = 0;
-        const commands: Record<string, CommandInfo> = { ...this.snapshot.commands };
-        for (const command of message.overview.commands) commands[command.id] = command;
+        this.failedOpens = 0;
         setDisplayZone(message.overview.settings.timezone);
+        if (this.openedZone !== null && !sameZone(this.openedZone, displayZone())) {
+          // The socket was opened with another zone (the browser's, before the settings were
+          // known), so its "today" and every totals push would be cut there: open it again.
+          this.reopen();
+          return;
+        }
+        const { commands, dropped } = rebuildCommands(this.snapshot.commands, message.overview.commands);
         this.set({
           link: "live", linkLostAt: null, retryAt: null, overview: message.overview,
           clockOffset: message.overview.serverTime - Date.now(), commands,
         });
+        if (dropped.length && message.overview.device) void this.refetchCommands(message.overview.device.id, dropped);
         break;
       }
       case "state":
@@ -266,12 +331,26 @@ class LiveStore {
         break;
       case "settings":
         if (overview) {
-          setDisplayZone(message.settings.timezone);
           this.set({ overview: { ...overview, settings: message.settings } });
+          this.applySettings(message.settings);
         }
         break;
     }
     for (const listener of this.messageListeners) listener(message);
+  }
+
+  /**
+   * Commands this tab still had as unfinished but the backend no longer does: they ended while the
+   * socket was down. Their final status comes from the history; until then they are not shown.
+   */
+  private async refetchCommands(deviceId: string, ids: string[]): Promise<void> {
+    try {
+      const res = await api.get<CommandsResponse>("/api/commands", { deviceId, limit: 100 });
+      const wanted = new Set(ids);
+      for (const command of res.items) if (wanted.has(command.id)) this.upsertCommand(command);
+    } catch {
+      // Not shown is better than shown as still running; the Control page's history has them.
+    }
   }
 
   private upsertCommand(command: CommandInfo): void {
@@ -297,8 +376,37 @@ class LiveStore {
   }
 }
 
-function rank(status: CommandInfo["status"]): number {
+/** How far a command has got: statuses only move forward. */
+export function rank(status: CommandInfo["status"]): number {
   return { pending: 0, received: 1, executing: 2, completed: 3, failed: 3 }[status];
+}
+
+/** Of a cached command and a fresher copy from the backend, the one further along (the backend's on a tie). */
+export function newerCommand(cached: CommandInfo | undefined, row: CommandInfo): CommandInfo {
+  return cached && rank(cached.status) > rank(row.status) ? cached : row;
+}
+
+/**
+ * The command map after an 'init': `unfinished` is everything the backend still has as pending,
+ * received or executing. Finished entries stay; an unfinished one the backend no longer lists
+ * ended while the socket was down, so it is dropped (and returned, to fetch its final status).
+ */
+export function rebuildCommands(
+  old: Record<string, CommandInfo>, unfinished: CommandInfo[],
+): { commands: Record<string, CommandInfo>; dropped: string[] } {
+  const listed = new Set(unfinished.map((c) => c.id));
+  const commands: Record<string, CommandInfo> = {};
+  const dropped: string[] = [];
+  for (const [id, command] of Object.entries(old)) {
+    if (rank(command.status) < 3 && !listed.has(id)) dropped.push(id);
+    else commands[id] = command;
+  }
+  for (const command of unfinished) commands[command.id] = newerCommand(commands[command.id], command);
+  return { commands, dropped };
+}
+
+function sameZone(a: string, b: string): boolean {
+  return a.toLowerCase() === b.toLowerCase();
 }
 
 function mergeNewest(old: ActivityItem[], added: ActivityItem[], keep: number): ActivityItem[] {

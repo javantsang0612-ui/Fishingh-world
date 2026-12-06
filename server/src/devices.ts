@@ -165,7 +165,15 @@ const renameSchema = z.object({ name: deviceName });
 const idParams = z.object({ id: z.string().refine(isUuid, 'The id is not valid.') });
 
 export async function revokeDevice(ctx: Ctx, deviceId: string): Promise<void> {
-  await ctx.db.query('UPDATE devices SET revoked_at = COALESCE(revoked_at, $2) WHERE id = $1', [deviceId, ctx.now()]);
+  // First in memory: from now on nothing the device sends is handled, and a socket whose token
+  // check ran just before the update is refused when it is accepted.
+  ctx.devices.revoke(deviceId);
+  try {
+    await ctx.db.query('UPDATE devices SET revoked_at = COALESCE(revoked_at, $2) WHERE id = $1', [deviceId, ctx.now()]);
+  } catch (err) {
+    ctx.devices.unrevoke(deviceId);
+    throw err;
+  }
   // The socket goes at once; the mod reads 4401 as "stop reconnecting and forget the token".
   ctx.devices.kick(deviceId, 4401, 'Access revoked');
 }

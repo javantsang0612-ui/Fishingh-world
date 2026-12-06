@@ -24,6 +24,8 @@ export interface TimeChartProps {
   /** Width of one bar's bucket in milliseconds, so the tooltip can name the span it covers. */
   bucketMs?: number;
   stacked?: boolean;
+  /** Whole numbers only on the value axis (counts such as sales). */
+  integer?: boolean;
 }
 
 /**
@@ -32,7 +34,7 @@ export interface TimeChartProps {
  * than one series.
  */
 export function TimeChart({
-  data, series, kind = "line", height = 240, formatValue, formatExact, from, to, bucketMs, stacked = false,
+  data, series, kind = "line", height = 240, formatValue, formatExact, from, to, bucketMs, stacked = false, integer = false,
 }: TimeChartProps) {
   const span = useMemo(() => {
     const first = from ?? data[0]?.t ?? 0;
@@ -44,7 +46,7 @@ export function TimeChart({
   const axis = { stroke: CHART.axis, tick: { fill: CHART.tick, fontSize: 11 }, tickLine: false as const };
   const yAxis = (
     <YAxis
-      {...axis} axisLine={false} width={56} tickFormatter={formatValue} allowDecimals
+      {...axis} axisLine={false} width={56} tickFormatter={formatValue} allowDecimals={!integer}
       domain={[0, "auto"]} tickMargin={4}
     />
   );

@@ -56,6 +56,9 @@ final class CommandRunner {
       /** Like the control page's Start: closes the pause menu, picks the rod from the hotbar, then F8. Takes effect later this tick. */
       void start();
 
+      /** Forgets a {@link #start} or {@link #sell} that has not taken effect yet (they take effect in the routine's next tick). */
+      void cancelQueued();
+
       /** Switches everything off now; the session ends with {@code endReason}. */
       void stop(String endReason);
 
@@ -159,6 +162,8 @@ final class CommandRunner {
                this.out.failed(this.pending.id, "Cancelled: a stop command came in.");
                this.pending = null;
             }
+            // A start or sell taken earlier in this tick must not take effect after the stop, even when it is "already off".
+            this.host.cancelQueued();
             if (!CloudState.enabled(phase, this.host.retrying(), this.host.paused())) {
                this.out.completed(id, "Already off.");
             } else {

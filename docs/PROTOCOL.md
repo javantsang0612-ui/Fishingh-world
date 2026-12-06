@@ -198,8 +198,9 @@ was lost."). An `executing` command with no final status after 5 minutes fails (
 | `chat` | `{"text":"hello"}` | sends a chat message through the client's chat system | sent |
 | `command` | `{"text":"fishing"}` (no leading slash) | sends a server command through the client | sent |
 
-`chat.text` and `command.text`: 1–256 characters, no line breaks or control characters, and a
-`chat` text must not start with `/`. The backend validates first; the mod validates again.
+`chat.text` and `command.text`: 1–256 characters, no line breaks or control characters, no
+formatting sign `§` (U+00A7: Minecraft servers disconnect a client that sends it; the backend
+answers 400 "Formatting codes (§) cannot be sent."), and a `chat` text must not start with `/`. The backend validates first; the mod validates again.
 The mod itself allows at most one chat or command per second (burst of 3).
 
 ## 5. Settings the backend gives the mod

@@ -31,6 +31,11 @@ export interface Timings {
   retentionIntervalMs: number;
   /** Totals are pushed to dashboards this long after new samples were stored. */
   totalsPushDelayMs: number;
+  /**
+   * Open dashboards also get fresh totals at every multiple of this (on the clock), so "last 60
+   * minutes" moves on and "today" starts over at local midnight when no samples come in.
+   */
+  totalsRefreshMs: number;
   /** A session's last-used time is written at most this often. */
   sessionTouchMs: number;
   /** How long a pairing code is valid. */
@@ -49,6 +54,7 @@ export const DEFAULT_TIMINGS: Timings = {
   discordGapMs: 500,
   retentionIntervalMs: 60 * 60_000,
   totalsPushDelayMs: 500,
+  totalsRefreshMs: 60_000,
   sessionTouchMs: 60_000,
   pairingCodeMs: 10 * 60_000,
 };
@@ -64,8 +70,15 @@ export interface Limits {
   loginFreeAttemptsIp: number;
   /** Failed logins per username before delays start. */
   loginFreeAttemptsUser: number;
-  /** The longest delay after repeated failed logins. */
+  /** The longest delay after repeated failed logins (kept per IP). */
   loginMaxDelayMs: number;
+  /**
+   * The longest delay per username. Short on purpose: failures from any address count against
+   * the name, so a long lock there would let anyone who knows it keep the owner out.
+   */
+  loginUserMaxDelayMs: number;
+  /** Password or setup-code checks that may run at the same time per IP and per username. */
+  loginMaxPendingChecks: number;
 }
 
 export const DEFAULT_LIMITS: Limits = {
@@ -75,6 +88,8 @@ export const DEFAULT_LIMITS: Limits = {
   loginFreeAttemptsIp: 5,
   loginFreeAttemptsUser: 10,
   loginMaxDelayMs: 15 * 60_000,
+  loginUserMaxDelayMs: 60_000,
+  loginMaxPendingChecks: 2,
 };
 
 export type Logger = FastifyBaseLogger;

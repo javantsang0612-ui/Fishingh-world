@@ -161,11 +161,70 @@ export function localTimeZone(): string {
   }
 }
 
-/** Value for an <input type="datetime-local"> in local time. */
-export function toLocalInput(ms: number): string {
-  const d = new Date(ms);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const partFormats = new Map<string, Intl.DateTimeFormat>();
+
+/** The wall clock in `timeZone` at a moment, as numbers. */
+function wallClock(ms: number, timeZone: string): { y: number; mo: number; d: number; h: number; mi: number; s: number } {
+  let f = partFormats.get(timeZone);
+  if (!f) {
+    f = new Intl.DateTimeFormat("en-US", {
+      timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
+    });
+    partFormats.set(timeZone, f);
+  }
+  const get: Record<string, number> = {};
+  for (const part of f.formatToParts(new Date(ms))) if (part.type !== "literal") get[part.type] = Number(part.value);
+  return { y: get.year!, mo: get.month!, d: get.day!, h: get.hour! % 24, mi: get.minute!, s: get.second! };
+}
+
+/** How far the wall clock in `timeZone` is ahead of UTC at a moment, in ms. */
+function zoneOffset(ms: number, timeZone: string): number {
+  const c = wallClock(ms, timeZone);
+  const whole = Math.floor(ms / 1000) * 1000;
+  return Date.UTC(c.y, c.mo - 1, c.d, c.h, c.mi, c.s) - whole;
+}
+
+const pad2 = (n: number) => String(n).padStart(2, "0");
+
+/**
+ * Value for an <input type="datetime-local"> ("2026-12-05T08:00"): the wall clock in the display
+ * zone (or the zone given), the same zone every time on the page is shown in.
+ */
+export function toZoneInput(ms: number, timeZone: string = displayZone()): string {
+  const c = wallClock(ms, timeZone);
+  return `${String(c.y).padStart(4, "0")}-${pad2(c.mo)}-${pad2(c.d)}T${pad2(c.h)}:${pad2(c.mi)}`;
+}
+
+/**
+ * The moment (UTC ms) a wall-clock time "YYYY-MM-DD" or "YYYY-MM-DDTHH:mm" stands for in the
+ * display zone (or the zone given). NaN when the text is not such a time. In the hour a clock
+ * is set back, the earlier of the two moments; in the hour it skips, the moment just after it.
+ */
+export function zoneInputToMs(text: string, timeZone: string = displayZone()): number {
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2}))?)?$/.exec(text.trim());
+  if (!m) return NaN;
+  const [y, mo, d, h, mi, s] = [m[1], m[2], m[3], m[4] ?? "0", m[5] ?? "0", m[6] ?? "0"].map(Number) as [number, number, number, number, number, number];
+  if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || s > 59) return NaN;
+  const asUtc = Date.UTC(y, mo - 1, d, h, mi, s);
+  // The offset an hour or so either side tells which of them applies; try the earlier first.
+  const before = asUtc - zoneOffset(asUtc - 86_400_000 / 2, timeZone);
+  const after = asUtc - zoneOffset(asUtc + 86_400_000 / 2, timeZone);
+  for (const candidate of before <= after ? [before, after] : [after, before]) {
+    if (candidate + zoneOffset(candidate, timeZone) === asUtc) return candidate;
+  }
+  // A time the clock skips: the same wall clock with the offset from before the change.
+  return Math.max(before, after);
+}
+
+/** One calendar day "YYYY-MM-DD" in the display zone (or the zone given), as [from, to) in UTC ms. */
+export function zoneDayRange(day: string, timeZone: string = displayZone()): { from: number; to: number } | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!m) return null;
+  const next = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + 1));
+  const nextDay = `${String(next.getUTCFullYear()).padStart(4, "0")}-${pad2(next.getUTCMonth() + 1)}-${pad2(next.getUTCDate())}`;
+  const from = zoneInputToMs(day, timeZone);
+  const to = zoneInputToMs(nextDay, timeZone);
+  return Number.isFinite(from) && Number.isFinite(to) ? { from, to } : null;
 }
 
 /** A number without exponent notation, for the decimal parser. */

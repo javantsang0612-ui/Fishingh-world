@@ -1,6 +1,9 @@
 // Pairing, device tokens, the device socket and its lifecycle.
 
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import { once } from 'node:events';
+import net from 'node:net';
 import { after, before, describe, it } from 'node:test';
 import { SimulatedDevice } from '../dev/simulate-device.js';
 import { sha256 } from '../src/util.js';
@@ -307,5 +310,101 @@ describe('the device socket', () => {
     assert.equal(cmd.status, 201);
     assert.equal(cmd.body.command.seq, 42);
     await dev.close();
+  });
+});
+
+/** A device socket written by hand: it sends what it is told and never answers a close frame. */
+async function rawDeviceSocket(base: string, token: string) {
+  const url = new URL(base);
+  const sock = net.connect(Number(url.port), url.hostname);
+  await once(sock, 'connect');
+  let closed = false;
+  sock.on('close', () => (closed = true));
+  sock.on('error', () => undefined);
+  sock.write(
+    `GET /ws/device HTTP/1.1\r\nHost: ${url.host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n` +
+      `Sec-WebSocket-Key: ${crypto.randomBytes(16).toString('base64')}\r\nSec-WebSocket-Version: 13\r\n` +
+      `Authorization: Bearer ${token}\r\n\r\n`,
+  );
+  await new Promise<void>((resolve, reject) => {
+    let head = '';
+    const onData = (d: Buffer) => {
+      head += d.toString('latin1');
+      if (!head.includes('\r\n\r\n')) return;
+      sock.off('data', onData);
+      sock.on('data', () => undefined); // everything after the handshake is ignored, close frames too
+      if (head.startsWith('HTTP/1.1 101')) resolve();
+      else reject(new Error(head.split('\r\n')[0]));
+    };
+    sock.on('data', onData);
+  });
+  return {
+    get closed() {
+      return closed;
+    },
+    send(frame: Record<string, unknown>): void {
+      const payload = Buffer.from(JSON.stringify(frame));
+      const len = payload.length;
+      assert.ok(len < 65536);
+      const header = len < 126 ? Buffer.from([0x81, 0x80 | len]) : Buffer.from([0x81, 0x80 | 126, len >> 8, len & 255]);
+      const mask = crypto.randomBytes(4);
+      const masked = Buffer.alloc(len);
+      for (let i = 0; i < len; i++) masked[i] = payload[i]! ^ mask[i % 4]!;
+      if (!sock.destroyed) sock.write(Buffer.concat([header, mask, masked]));
+    },
+    destroy(): void {
+      sock.destroy();
+    },
+  };
+}
+
+describe('a revoked device', () => {
+  let t: TestApp;
+  let owner: Client;
+  before(async () => {
+    t = await startApp();
+    owner = await setupOwner(t);
+  });
+  after(() => t.close());
+
+  const texts = async (id: string): Promise<string[]> =>
+    (await owner.get(`/api/activity?deviceId=${id}&limit=100`)).body.items.map((i: any) => i.text);
+
+  it('has nothing stored that it sends after the revocation, even when it ignores the close frame', async () => {
+    const dev = await pairDevice(t, owner, 'Rogue PC');
+    const id = dev.creds.deviceId;
+    const raw = await rawDeviceSocket(t.base, dev.creds.token);
+    try {
+      raw.send({ t: 'events', events: [dev.activity('error', 'error', 'before revoke')] });
+      await waitFor(async () => (await texts(id)).includes('before revoke'), 'the frame before the revocation');
+
+      assert.equal((await owner.post(`/api/devices/${id}/revoke`)).status, 200);
+      for (let i = 1; i <= 5; i++) {
+        raw.send({ t: 'events', events: [dev.activity('error', 'error', `after revoke ${i}`)] });
+        raw.send({ t: 'state', state: { ...dev.stateSnapshot(), player: `Rogue${i}` } });
+        await sleep(50);
+      }
+      // The server does not wait the 30 s close timeout for a peer that never answers.
+      await waitFor(() => raw.closed, 'the revoked socket to be cut', 6000);
+      const after = await texts(id);
+      assert.ok(after.includes('before revoke'));
+      assert.deepEqual(after.filter((x) => x.startsWith('after revoke')), [], 'nothing sent after the revocation was stored');
+      await sleep(100); // the close handling stores a held state snapshot, if there were one
+      assert.equal((await owner.get(`/api/overview?deviceId=${id}`)).body.state, null, 'no state after the revocation either');
+    } finally {
+      raw.destroy();
+    }
+  });
+
+  it('is refused when its token check ran just before the revocation', async () => {
+    const dev = await pairDevice(t, owner, 'Race PC');
+    // The revocation has started (in memory) but its database update has not landed yet, so the
+    // token still passes the check of the upgrade.
+    t.app.ctx.devices.revoke(dev.creds.deviceId);
+    await assert.rejects(dev.connect(), /Socket closed before the welcome \(4401\)/);
+    assert.equal(dev.lastClose!.code, 4401);
+    await sleep(100);
+    assert.equal(t.app.ctx.devices.isOnline(dev.creds.deviceId), false);
+    assert.ok(!(await texts(dev.creds.deviceId)).some((x) => x.includes('connected')), 'never counted as connected');
   });
 });

@@ -2,7 +2,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import Fastify, { type FastifyBaseLogger, type FastifyError, type FastifyInstance } from 'fastify';
+import Fastify, { type FastifyBaseLogger, type FastifyError, type FastifyInstance, type FastifyRequest } from 'fastify';
 import fastifyStatic from '@fastify/static';
 import fastifyWebsocket from '@fastify/websocket';
 import { pino, type Logger as PinoLogger } from 'pino';
@@ -91,6 +91,25 @@ function describeFastifyError(err: FastifyError): string {
   }
 }
 
+/**
+ * The path a request is routed by. The router decodes percent-escapes before it matches, so
+ * `/%61pi/settings` reaches `/api/settings`: the limits and the origin rule must look at the
+ * matched API route, not at the raw URL. Anything else (no route, the website's catch-all) uses
+ * the decoded path; one that cannot be decoded counts as an API request (the stricter choice).
+ */
+export function routedPath(req: FastifyRequest): string {
+  const routed = req.routeOptions.url;
+  if (routed && (routed.startsWith('/api/') || routed.startsWith('/ws/'))) return routed;
+  const url = req.url;
+  const q = url.indexOf('?');
+  const raw = q < 0 ? url : url.slice(0, q);
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return '/api/';
+  }
+}
+
 export async function buildApp(opts: AppOptions): Promise<App> {
   const { config } = opts;
   const logger = opts.logger === false ? pino({ level: 'silent' }) : (opts.logger ?? createLogger(config.logLevel));
@@ -158,9 +177,7 @@ export async function buildApp(opts: AppOptions): Promise<App> {
 
   fastify.addHook('onRequest', async (req, reply) => {
     applySecurityHeaders(config, req, reply);
-    const url = req.url;
-    const q = url.indexOf('?');
-    const pathname = q < 0 ? url : url.slice(0, q);
+    const pathname = routedPath(req);
     if (!pathname.startsWith('/api/') && !pathname.startsWith('/ws/')) return;
 
     const now = ctx.now();
@@ -227,7 +244,7 @@ export async function buildApp(opts: AppOptions): Promise<App> {
   }
 
   fastify.setNotFoundHandler((req, reply) => {
-    const pathname = req.url.split('?')[0]!;
+    const pathname = routedPath(req);
     const isApi = pathname.startsWith('/api/') || pathname === '/api' || pathname.startsWith('/ws/');
     const looksLikeFile = /\.[A-Za-z0-9]{1,8}$/.test(pathname);
     if (hasWeb && req.method === 'GET' && !isApi && !looksLikeFile) {

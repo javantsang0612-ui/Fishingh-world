@@ -12,6 +12,8 @@ import { WS_CLOSE, type DeviceServerFrame, type DeviceState } from '../../shared
 
 const MAX_QUEUED_FRAMES = 500;
 const MAX_STATE_BYTES = 64 * 1024;
+/** A revoked socket gets this long to take the 4401 close frame before it is cut. */
+const REVOKE_GRACE_MS = 2000;
 
 const optStr = (max: number) => z.string().max(max).nullish();
 const decimalStr = z.string().regex(DECIMAL_RE);
@@ -97,6 +99,8 @@ class DeviceConn {
   lastSent: number;
   /** Set when a newer connection of the same device took this one's place. */
   replaced = false;
+  /** Set when the device's access was revoked: nothing it sends is handled any more. */
+  revoked = false;
   private chain: Promise<void> = Promise.resolve();
   private queued = 0;
 
@@ -114,7 +118,8 @@ class DeviceConn {
     if (this.queued >= MAX_QUEUED_FRAMES) return false;
     this.queued++;
     this.chain = this.chain
-      .then(task)
+      // Frames still waiting when the device was revoked are dropped.
+      .then(() => (this.revoked ? undefined : task()))
       .catch(onError)
       .finally(() => {
         this.queued--;
@@ -140,6 +145,11 @@ export class DeviceHub {
   private readonly offlineTimers = new Map<string, NodeJS.Timeout>();
   private readonly closing = new Set<Promise<void>>();
   private readonly lastSeenWritten = new Map<string, number>();
+  /**
+   * Devices revoked while this process runs. A socket whose token was checked just before the
+   * revocation can still reach accept() after kick() found nothing to close; this catches it.
+   */
+  private readonly revokedIds = new Set<string>();
   private timer: NodeJS.Timeout | null = null;
 
   constructor(private readonly ctx: Ctx) {}
@@ -199,7 +209,34 @@ export class DeviceHub {
   /** Closes the device's socket with the given code. */
   kick(deviceId: string, code: number, reason: string): void {
     const c = this.conns.get(deviceId);
-    if (c) c.ws.close(code, reason);
+    if (!c) return;
+    c.ws.close(code, reason);
+    // A revoked peer that does not answer the close frame is cut after a short grace.
+    if (c.revoked) setTimeout(() => c.ws.terminate(), REVOKE_GRACE_MS).unref();
+  }
+
+  /**
+   * The device's token was revoked (call before the database update, then `kick`). Its open
+   * socket stops being handled at once and is cut if the peer does not close it, and a socket
+   * that passed the token check just before is refused when it arrives.
+   */
+  revoke(deviceId: string): void {
+    this.revokedIds.add(deviceId);
+    const c = this.conns.get(deviceId);
+    if (c) c.revoked = true;
+  }
+
+  /** Takes back `revoke` when the database update failed. */
+  unrevoke(deviceId: string): void {
+    this.revokedIds.delete(deviceId);
+    const c = this.conns.get(deviceId);
+    if (c) c.revoked = false;
+  }
+
+  /** Closes a socket with 4401 and cuts it if the peer does not finish the close in time. */
+  private closeRevoked(ws: WebSocket): void {
+    ws.close(WS_CLOSE.UNAUTHORIZED, 'Access revoked');
+    setTimeout(() => ws.terminate(), REVOKE_GRACE_MS).unref();
   }
 
   renamed(deviceId: string, name: string): void {
@@ -216,6 +253,11 @@ export class DeviceHub {
   }
 
   private accept(ws: WebSocket, device: DeviceAuth): void {
+    if (this.revokedIds.has(device.id)) {
+      ws.on('error', (err) => this.ctx.log.debug({ err, deviceId: device.id }, 'Device socket error'));
+      this.closeRevoked(ws);
+      return;
+    }
     const now = this.ctx.now();
     const conn = new DeviceConn(ws, { ...device }, now);
     const old = this.conns.get(device.id);
@@ -269,6 +311,9 @@ export class DeviceHub {
   }
 
   private onMessage(conn: DeviceConn, data: RawData, isBinary: boolean, onError: (err: unknown) => void): void {
+    // The ws library still delivers frames while our close handshake is under way (up to its
+    // 30 s close timeout). A socket we are closing (revoked, replaced, refused) is not listened to.
+    if (conn.revoked || conn.ws.readyState !== conn.ws.OPEN) return;
     conn.lastRecv = this.ctx.now();
     if (isBinary) return;
     let msg: unknown;

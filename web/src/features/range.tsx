@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Button } from "../ui/Button.tsx";
 import { Input, Segmented } from "../ui/Fields.tsx";
-import { toLocalInput } from "../lib/format.ts";
+import { toZoneInput, zoneInputToMs } from "../lib/format.ts";
 
 export type RangeKey = "session" | "1h" | "6h" | "24h" | "7d" | "30d" | "all" | "custom";
 
@@ -20,12 +20,12 @@ const OPTIONS: ReadonlyArray<{ value: RangeKey; label: string }> = [
   { value: "7d", label: "7d" }, { value: "30d", label: "30d" }, { value: "all", label: "All" }, { value: "custom", label: "Custom" },
 ];
 
-/** Range buttons in one row, and two date fields when Custom is chosen. */
+/** Range buttons in one row, and two date fields when Custom is chosen (wall clock in the display zone). */
 export function RangePicker({ value, onChange, allowSession = true }: { value: Range; onChange: (r: Range) => void; allowSession?: boolean }) {
-  const [from, setFrom] = useState(() => toLocalInput(value.from ?? Date.now() - 24 * HOUR));
-  const [to, setTo] = useState(() => toLocalInput(value.to ?? Date.now()));
-  const fromMs = new Date(from).getTime();
-  const toMs = new Date(to).getTime();
+  const [from, setFrom] = useState(() => toZoneInput(value.from ?? Date.now() - 24 * HOUR));
+  const [to, setTo] = useState(() => toZoneInput(value.to ?? Date.now()));
+  const fromMs = zoneInputToMs(from);
+  const toMs = zoneInputToMs(to);
   const valid = Number.isFinite(fromMs) && Number.isFinite(toMs) && toMs > fromMs;
   return (
     <div className="flex flex-wrap items-center gap-2">

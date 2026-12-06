@@ -39,6 +39,9 @@ interface ModControl {
    /** Like the control page's Start (closes the pause menu, picks the rod, then F8). Takes effect in the next tick. */
    void start();
 
+   /** Forgets a Start or Sell asked for with {@link #start} or {@link #sell} that has not taken effect yet. */
+   void cancelQueued();
+
    /** Switches off whatever runs (autofishing or coal mining), for good, with this message. */
    void stopAll(String text);
 

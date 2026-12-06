@@ -35,3 +35,18 @@ export function ChatText({ item }: { item: ChatItem }) {
 export function chatCursor(item: ChatItem): string {
   return `${item.ts}_${item.id}`;
 }
+
+/** The backend's order of chat lines: by time, then by id (a growing number). */
+export function compareChat(a: ChatItem, b: ChatItem): number {
+  if (a.ts !== b.ts) return a.ts - b.ts;
+  if (/^\d+$/.test(a.id) && /^\d+$/.test(b.id) && a.id.length !== b.id.length) return a.id.length - b.id.length;
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+/** Lines merged into a list, without repeats and in the backend's order, keeping the newest `keep`. */
+export function mergeChat(old: ChatItem[], added: ChatItem[], keep = 2000): ChatItem[] {
+  const known = new Set(old.map((o) => o.id));
+  const fresh = added.filter((i) => !known.has(i.id) && (known.add(i.id), true));
+  if (fresh.length === 0) return old;
+  return [...old, ...fresh].sort(compareChat).slice(-keep);
+}

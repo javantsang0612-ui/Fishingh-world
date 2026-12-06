@@ -71,15 +71,19 @@ public class GlueTests {
    // ---------------------------------------------------------------- Status
 
    static void status() {
-      for (String phase : List.of("FISH", "CRATE", "MULTIPLIER", "ENTER_WATER")) {
-         check("status: " + phase + " is fishing", CloudState.status(phase, false, false, false), "fishing");
+      check("status: FISH is fishing", CloudState.status("FISH", false, false, false), "fishing");
+      // PROTOCOL.md section 3: "busy" is another automatic step (multipliers, the chained crate).
+      for (String phase : List.of("CRATE", "MULTIPLIER")) {
+         check("status: " + phase + " is busy", CloudState.status(phase, false, false, false), "busy");
       }
-      for (String phase : List.of("TO_VENDOR", "FACE_VENDOR", "OPEN_VENDOR", "OPEN_FISH_MENU", "DEPOSIT_FISH", "COMMIT_DEPOSIT", "WAIT_FOR_SALE")) {
+      for (String phase : List.of("LEAVE_WATER", "TO_VENDOR", "FACE_VENDOR", "OPEN_VENDOR", "OPEN_FISH_MENU", "DEPOSIT_FISH", "COMMIT_DEPOSIT", "WAIT_FOR_SALE")) {
          check("status: " + phase + " is selling", CloudState.status(phase, false, false, false), "selling");
       }
-      for (String phase : List.of("FIND_SHORE", "TO_SHORE", "LEAVE_WATER")) {
+      for (String phase : List.of("FIND_SHORE", "TO_SHORE", "ENTER_WATER")) {
          check("status: " + phase + " is walking", CloudState.status(phase, false, false, false), "walking");
       }
+      check("status: busy has its own colour on the HUD", HudLines.statusColor("busy") != HudLines.statusColor("off"), true);
+      check("enabled: busy counts as on", CloudState.enabled("CRATE", false, false), true);
       check("status: RETURN is returning", CloudState.status("RETURN", false, false, false), "returning");
       check("status: MINE_COAL is mining", CloudState.status("MINE_COAL", false, false, false), "mining");
       check("status: off", CloudState.status("OFF", false, false, false), "off");
@@ -97,6 +101,37 @@ public class GlueTests {
       check("active: not off", CloudState.active("OFF", false), false);
       check("running: walking back counts", CloudState.running("RETURN"), true);
       check("running: mining does not", CloudState.running("MINE_COAL"), false);
+
+      // A server transfer to another island: off for a moment, still switched on.
+      check("between servers: out of a world with the session on", CloudState.betweenServers(false, true), true);
+      check("between servers: not after leaving the server (session over)", CloudState.betweenServers(false, false), false);
+      check("between servers: not in a world", CloudState.betweenServers(true, true), false);
+      String moving = CloudState.phaseBetweenServers("OFF", false);
+      check("between servers: reported as walking and on", CloudState.status(moving, false, false, false) + " " + CloudState.enabled(moving, false, false),
+         "walking true");
+      String movingRetry = CloudState.phaseBetweenServers("OFF", true);
+      check("between servers: still waiting to start again", CloudState.status(movingRetry, true, false, false), "retrying");
+
+      // What a start of the routine is reported as.
+      check("start activity: switched on", CloudState.startActivity(true, false, "off"), "fishing_started");
+      check("start activity: after an error stop", CloudState.startActivity(true, false, "error"), "fishing_started");
+      check("start activity: starting again by itself", CloudState.startActivity(true, false, "retrying"), "retry");
+      check("start activity: resumed", CloudState.startActivity(true, true, "paused"), "resumed");
+      check("start activity: a sale started by hand while off is no fishing start", CloudState.startActivity(false, false, "off"), null);
+      check("start activity: nor while paused", CloudState.startActivity(false, true, "paused"), null);
+
+      // Automatic screenshots only while the link is up.
+      check("auto screenshots: on, started, switched on and paired", CloudState.autoScreenshots(true, true, true, true), true);
+      check("auto screenshots: not when switched off in the settings", CloudState.autoScreenshots(false, true, true, true), false);
+      check("auto screenshots: not after Disconnect", CloudState.autoScreenshots(true, false, true, true), false);
+      check("auto screenshots: not with the integration off", CloudState.autoScreenshots(true, true, false, true), false);
+      check("auto screenshots: not unpaired", CloudState.autoScreenshots(true, true, true, false), false);
+
+      // A session's end reason.
+      check("end reason: the recorded one", CloudState.endReason("Stopped from the dashboard", true, "x"), "Stopped from the dashboard");
+      check("end reason: out of a world", CloudState.endReason(null, false, "x"), "Disconnected from the server");
+      check("end reason: the last stop of this session", CloudState.endReason(null, true, "The bobber is out of water."), "The bobber is out of water.");
+      check("end reason: none recorded (an earlier session's stop is forgotten at the start)", CloudState.endReason(null, true, null), "Stopped");
    }
 
    // ---------------------------------------------------------------- The snapshot
@@ -313,6 +348,9 @@ public class GlueTests {
       int lastSale;
       String returnProblem;
       String shotProblem;
+      /** A Start or Sell press waiting for the routine's next tick. */
+      boolean queuedStart;
+      boolean queuedSell;
       final List<String> did = new ArrayList<>();
 
       @Override
@@ -373,6 +411,13 @@ public class GlueTests {
       @Override
       public void start() {
          this.did.add("start");
+         this.queuedStart = true;
+      }
+
+      @Override
+      public void cancelQueued() {
+         this.queuedStart = false;
+         this.queuedSell = false;
       }
 
       @Override
@@ -400,6 +445,7 @@ public class GlueTests {
       @Override
       public void sell() {
          this.did.add("sell");
+         this.queuedSell = true;
       }
 
       @Override
@@ -531,6 +577,29 @@ public class GlueTests {
       RemoteCommand off = cmd(RemoteCommand.STOP, null);
       runner.accept(off);
       check("stop: already off", told.last(), off.id() + " completed Already off.");
+
+      // start and stop handled in the same tick: the Start press must not take effect after the stop.
+      game.queuedStart = false;
+      RemoteCommand quickStart = cmd(RemoteCommand.START, null);
+      runner.accept(quickStart);
+      check("stop in the same tick: the start is pressed", game.queuedStart, true);
+      RemoteCommand quickStop = cmd(RemoteCommand.STOP, null);
+      runner.accept(quickStop);
+      check("stop in the same tick: the start fails, the stop answers already off, the press is forgotten",
+         told.lines.get(told.lines.size() - 2) + " / " + told.last() + " / " + game.queuedStart + " " + runner.busy(),
+         quickStart.id() + " failed Cancelled: a stop command came in. / " + quickStop.id() + " completed Already off. / false false");
+
+      // sell and stop in the same tick: no walk to the vendor after the stop.
+      game.phase = "FISH";
+      game.did.clear();
+      RemoteCommand quickSell = cmd(RemoteCommand.SELL, null);
+      runner.accept(quickSell);
+      check("stop in the same tick: the sell is pressed", game.queuedSell, true);
+      RemoteCommand quickStop2 = cmd(RemoteCommand.STOP, null);
+      runner.accept(quickStop2);
+      check("stop in the same tick: the sell press is forgotten and it stops", game.queuedSell + " " + game.did + " " + told.last(),
+         "false [sell, stop:Stopped from the dashboard] " + quickStop2.id() + " completed Stopped.");
+      game.phase = "OFF";
       game.phase = "FISH";
       game.did.clear();
       RemoteCommand stop = cmd(RemoteCommand.STOP, null);

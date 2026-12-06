@@ -540,7 +540,9 @@ public final class AutoFishClient implements ClientModInitializer {
                this.session = false;
                this.retryAt = 0L;
                this.retries = 0;
-               message(mc, "You died, so autofishing was interrupted. Gave up after " + MAX_RETRIES + " tries.");
+               String text = "You died, so autofishing was interrupted. Gave up after " + MAX_RETRIES + " tries.";
+               message(mc, text);
+               CloudBridge.onStopped(text, true, false);
             }
          }
          this.resetCoalMining(mc);
@@ -3814,6 +3816,12 @@ public final class AutoFishClient implements ClientModInitializer {
       }
 
       @Override
+      public void cancelQueued() {
+         AutoFishClient.this.panelStart = false;
+         AutoFishClient.this.panelSell = 0;
+      }
+
+      @Override
       public void stopAll(String text) {
          Minecraft mc = Minecraft.getInstance();
          if (AutoFishClient.this.phase == AutoFishClient.Phase.MINE_COAL) {
@@ -3867,6 +3875,10 @@ public final class AutoFishClient implements ClientModInitializer {
          }
          default -> {
             // On the way to Captain Pinkfin or in his menus.
+            if (!this.session) {
+               // A sale started by hand while autofishing was off: there is no fishing to go back to.
+               return "Autofishing is off; this sale was started by hand. Use Start: it walks to the fishing spot by itself.";
+            }
             if (this.player == null || this.fishingSpot == null) {
                return "There is no known fishing spot to go back to.";
             }

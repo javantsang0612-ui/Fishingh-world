@@ -29,6 +29,13 @@ Conventions
 | `POST /api/auth/logout-all` | End every sign-in of this user. |
 | `POST /api/auth/password` | `{currentPassword, newPassword}`. Ends other sign-ins. |
 
+Wrong passwords and setup codes: from the 5th failure of an address on, it waits 1 s, 2 s, 4 s …
+up to 15 minutes; from the 10th failure for a username (from any address) on, the same doubling
+but at most 60 s, so nobody can keep the owner out for long.
+Each attempt counts the moment it arrives, and at most two checks run at once per address and per
+username; anything beyond that is answered 429 without being checked. Paths are matched after
+percent-decoding, so `/%61pi/...` counts against the same limits and origin rule as `/api/...`.
+
 ## Paired games
 
 | Method and path | Does |
@@ -82,5 +89,10 @@ cells that a spreadsheet would treat as a formula get a leading apostrophe.
 A WebSocket authenticated by the same cookie and checked against the site's origin. `?tz=` as
 above. The server sends `init` (the same data as `/api/overview`), then one message per change:
 `state`, `device`, `activity`, `chat`, `command`, `screenshot`, `totals`, `settings`. The types
-are in `DashboardServerMessage`. The client sends `{"type":"ping"}` after 10 seconds of quiet and
-treats the link as dead after 30. Close code 4401 means the sign-in has ended.
+are in `DashboardServerMessage`. `totals` also come once a minute, on the minute, while the
+dashboard is open, so "last 60 minutes" moves on and "today" starts over at local midnight when no
+new samples arrive. The client sends `{"type":"ping"}` after 10 seconds of quiet and
+treats the link as dead after 30. Close code 4401 means the sign-in has ended: a handshake without
+a valid sign-in is accepted and then closed with 4401 at once (a browser cannot read the status of
+a refused handshake), while a foreign Origin is still refused with HTTP 403. An unknown `?tz=` falls
+back to the account's time zone instead of refusing the socket.

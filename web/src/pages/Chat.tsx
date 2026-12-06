@@ -13,12 +13,16 @@ import { ConfirmDialog } from "../ui/Dialog.tsx";
 import { Spinner } from "../ui/Spinner.tsx";
 import { useToast } from "../ui/Toast.tsx";
 import { CommandLine, useRemote } from "../features/commands.tsx";
-import { ChatText, chatCursor } from "../features/chatText.tsx";
+import { ChatText, chatCursor, compareChat, mergeChat } from "../features/chatText.tsx";
 
 const KINDS: Array<{ kind: ChatKind; label: string }> = [
   { kind: "player", label: "Players" }, { kind: "system", label: "Server" }, { kind: "mod", label: "Mod" },
 ];
 const MAX_LEN = 256;
+/** Lines per request. */
+const PAGE = 100;
+/** Pages fetched to fill in what was missed during a reconnect; past that, the list starts again from the newest. */
+const REFILL_PAGES = 20;
 
 export default function ChatPage() {
   const snapshot = useLive();
@@ -43,7 +47,7 @@ export default function ChatPage() {
   const filtered = query !== "" || kinds.length < 3;
 
   const fetchPage = useCallback(async (params: Record<string, string | undefined>) => {
-    return api.get<ChatResponse>("/api/chat", { deviceId: device?.id, limit: 100, q: query || undefined, kind: kinds.length < 3 ? kinds : undefined, ...params });
+    return api.get<ChatResponse>("/api/chat", { deviceId: device?.id, limit: PAGE, q: query || undefined, kind: kinds.length < 3 ? kinds : undefined, ...params });
   }, [device?.id, query, kinds]);
 
   // First page (the newest 100), again whenever the filters change.
@@ -72,29 +76,48 @@ export default function ChatPage() {
     };
   }, [device, fetchPage]);
 
-  // Live lines; after a reconnect, the lines missed meanwhile are fetched once (never anything re-sent).
+  // Live lines; after a reconnect, every line missed meanwhile is fetched, page by page (never anything re-sent).
   const itemsRef = useRef(items);
   itemsRef.current = items;
-  useEffect(() => live.onMessage((m) => {
-    if (m.t === "chat" && m.deviceId === device?.id) {
-      const shown = m.items.filter((i) => kinds.includes(i.kind) && (!query || i.text.toLowerCase().includes(query.toLowerCase())));
-      if (shown.length === 0) return;
-      setItems((old) => {
-        const known = new Set(old.map((o) => o.id));
-        return [...old, ...shown.filter((i) => !known.has(i.id))].slice(-2000);
-      });
-      if (!atBottomRef.current) setUnseen((n) => n + shown.length);
-    } else if (m.t === "init") {
-      const last = itemsRef.current[itemsRef.current.length - 1];
-      if (!last) return;
-      void fetchPage({ after: chatCursor(last) }).then((res) => {
-        setItems((old) => {
-          const known = new Set(old.map((o) => o.id));
-          return [...old, ...res.items.filter((i) => !known.has(i.id))].slice(-2000);
-        });
-      }).catch(() => undefined);
-    }
-  }), [device?.id, kinds, query, fetchPage]);
+  useEffect(() => {
+    let active = true;
+    const refill = async (last: ChatItem) => {
+      const missed: ChatItem[] = [];
+      let after = chatCursor(last);
+      for (let page = 0; page < REFILL_PAGES; page++) {
+        const res = await fetchPage({ after });
+        if (!active) return;
+        missed.push(...res.items);
+        if (res.items.length < PAGE || !res.nextAfter) {
+          setItems((old) => mergeChat(old, missed));
+          return;
+        }
+        after = res.nextAfter;
+      }
+      // Too much was missed to fill in: start again from the newest lines, as on opening the
+      // page ("Load older" reaches the rest), keeping live lines that came in meanwhile.
+      const res = await fetchPage({});
+      if (!active) return;
+      const newest = res.items[0];
+      setItems((old) => mergeChat([...res.items].reverse(), newest ? old.filter((i) => compareChat(i, newest) > 0) : old));
+      setOlder(res.nextBefore);
+    };
+    const unsubscribe = live.onMessage((m) => {
+      if (m.t === "chat" && m.deviceId === device?.id) {
+        const shown = m.items.filter((i) => kinds.includes(i.kind) && (!query || i.text.toLowerCase().includes(query.toLowerCase())));
+        if (shown.length === 0) return;
+        setItems((old) => mergeChat(old, shown));
+        if (!atBottomRef.current) setUnseen((n) => n + shown.length);
+      } else if (m.t === "init") {
+        const last = itemsRef.current[itemsRef.current.length - 1];
+        if (last) void refill(last).catch(() => undefined);
+      }
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [device?.id, kinds, query, fetchPage]);
 
   const atBottomRef = useRef(true);
   const onScroll = () => {

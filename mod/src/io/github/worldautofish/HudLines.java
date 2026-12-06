@@ -48,7 +48,7 @@ final class HudLines {
       return switch (status == null ? "off" : status) {
          case "fishing" -> GREEN;
          case "selling" -> GOLD;
-         case "walking", "returning" -> AQUA;
+         case "walking", "returning", "busy" -> AQUA;
          case "paused", "retrying" -> YELLOW;
          case "error" -> RED;
          default -> GRAY;

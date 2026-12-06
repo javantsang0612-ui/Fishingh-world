@@ -42,16 +42,19 @@ final class CloudState {
    }
 
    /**
-    * The protocol's {@code mod.status} for one of AutoFishClient's phases. Off: "paused" when paused
+    * The protocol's {@code mod.status} for one of AutoFishClient's phases: "busy" for the other
+    * automatic steps (multipliers, the chained crate), "selling" from leaving the water to sell
+    * until the sale is over, "walking" while finding the water. Off: "paused" when paused
     * from the dashboard, "retrying" while waiting to start again by itself, "error" after a stop
     * that was not asked for, else "off".
     */
    static String status(String phase, boolean retrying, boolean paused, boolean error) {
       String p = phase == null ? "OFF" : phase;
       return switch (p) {
-         case "FISH", "CRATE", "MULTIPLIER", "ENTER_WATER" -> "fishing";
-         case "TO_VENDOR", "FACE_VENDOR", "OPEN_VENDOR", "OPEN_FISH_MENU", "DEPOSIT_FISH", "COMMIT_DEPOSIT", "WAIT_FOR_SALE" -> "selling";
-         case "FIND_SHORE", "TO_SHORE", "LEAVE_WATER" -> "walking";
+         case "FISH" -> "fishing";
+         case "CRATE", "MULTIPLIER" -> "busy";
+         case "LEAVE_WATER", "TO_VENDOR", "FACE_VENDOR", "OPEN_VENDOR", "OPEN_FISH_MENU", "DEPOSIT_FISH", "COMMIT_DEPOSIT", "WAIT_FOR_SALE" -> "selling";
+         case "FIND_SHORE", "TO_SHORE", "ENTER_WATER" -> "walking";
          case "RETURN" -> "returning";
          case "MINE_COAL" -> "mining";
          default -> paused ? "paused" : retrying ? "retrying" : error ? "error" : "off";
@@ -61,6 +64,43 @@ final class CloudState {
    /** Autofishing is switched on: running, paused, or waiting to start again by itself. */
    static boolean enabled(String phase, boolean retrying, boolean paused) {
       return phase != null && !"OFF".equals(phase) || retrying || paused;
+   }
+
+   /**
+    * On the way to another island by a server transfer: the old world is gone, the new one is not
+    * there yet, and the routine's session carries on (AutoFishClient keeps it on outside a world
+    * only for such a move). The routine is not off meanwhile; it looks for the water on arrival.
+    */
+   static boolean betweenServers(boolean inWorld, boolean sessionOn) {
+      return !inWorld && sessionOn;
+   }
+
+   /** The phase reported while {@link #betweenServers}: the search for the water it carries on with, unless it waits to start again. */
+   static String phaseBetweenServers(String phase, boolean retrying) {
+      return retrying ? phase : "FIND_SHORE";
+   }
+
+   /**
+    * The activity kind a start of the routine is reported as: "resumed" after a pause from the
+    * dashboard, "retry" when it starts again by itself, else "fishing_started". Null when it is
+    * not autofishing that started: a sale started by hand (the sell key or the control page) while
+    * autofishing was off runs without a session.
+    */
+   static String startActivity(boolean sessionOn, boolean paused, String lastStatus) {
+      if (!sessionOn) {
+         return null;
+      }
+      return paused ? "resumed" : "retrying".equals(lastStatus) ? "retry" : "fishing_started";
+   }
+
+   /** Automatic screenshots are taken only while they are on and the link to the website is up: switched on, paired and not disconnected by hand. */
+   static boolean autoScreenshots(boolean wanted, boolean linkStarted, boolean linkEnabled, boolean paired) {
+      return wanted && linkStarted && linkEnabled && paired;
+   }
+
+   /** Why a session ended, when nothing more precise was recorded: the last stop's text of this session, else "Stopped". */
+   static String endReason(String recorded, boolean inWorld, String lastStopText) {
+      return recorded != null ? recorded : !inWorld ? "Disconnected from the server" : lastStopText != null ? lastStopText : "Stopped";
    }
 
    /** The mod is doing its job (fishing, selling, walking): what counts as active time in a session. */

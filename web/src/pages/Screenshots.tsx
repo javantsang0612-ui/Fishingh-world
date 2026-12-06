@@ -4,7 +4,7 @@ import { Camera } from "lucide-react";
 import type { ScreenshotInfo, ScreenshotsResponse } from "@shared/api-types.ts";
 import { api, errorText } from "../lib/api.ts";
 import { live, useLive } from "../lib/live.ts";
-import { formatDate, formatMoney, formatTime, timeAgo, toLocalInput } from "../lib/format.ts";
+import { formatDate, formatMoney, formatTime, timeAgo, toZoneInput, zoneDayRange } from "../lib/format.ts";
 import { useNow } from "../lib/useApi.ts";
 import { Card, Empty, PageHeader } from "../ui/Card.tsx";
 import { Button } from "../ui/Button.tsx";
@@ -33,14 +33,8 @@ export default function ScreenshotsPage() {
   const [deleting, setDeleting] = useState<ScreenshotInfo | null>(null);
   const [busyDelete, setBusyDelete] = useState(false);
 
-  // A day filter is a local calendar day: from its midnight to the next.
-  const range = (() => {
-    if (!day) return { from: undefined, to: undefined };
-    const start = new Date(`${day}T00:00`);
-    const end = new Date(start);
-    end.setDate(end.getDate() + 1);
-    return { from: start.getTime(), to: end.getTime() };
-  })();
+  // A day filter is a calendar day in the display zone: from its midnight to the next.
+  const range = (day ? zoneDayRange(day) : null) ?? { from: undefined, to: undefined };
 
   const load = useCallback(async (before: string | null) => {
     if (!device) return;
@@ -104,7 +98,7 @@ export default function ScreenshotsPage() {
         hint={`${settings.autoScreenshots ? `Automatic every ${intervalLabel(settings.screenshotIntervalSec)}` : "Automatic screenshots are off"} · kept ${settings.screenshotRetentionDays} days`}
         actions={
           <>
-            <Input type="date" aria-label="Show one day" className="h-9 w-auto" value={day} max={toLocalInput(Date.now()).slice(0, 10)} onChange={(e) => setDay(e.target.value)} />
+            <Input type="date" aria-label="Show one day" className="h-9 w-auto" value={day} max={toZoneInput(Date.now()).slice(0, 10)} onChange={(e) => setDay(e.target.value)} />
             {day && <Button variant="ghost" onClick={() => setDay("")}>All days</Button>}
             <Button variant="primary" icon={<Camera size={16} />} busy={sending.screenshot || busyScreenshot !== null}
               disabled={!canSend} title={canSend ? undefined : "The game is not connected."} onClick={() => void send("screenshot")}>

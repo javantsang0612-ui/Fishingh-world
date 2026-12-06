@@ -66,6 +66,8 @@ export function validateText(kind: 'chat' | 'command', raw: string): string {
   const what = kind === 'chat' ? 'The message' : 'The command';
   const text = raw.trim();
   if (hasControlChars(raw)) throw new HttpError(400, `${what} must not contain line breaks or control characters.`);
+  // Minecraft servers disconnect a client that sends the formatting sign; the mod refuses it too.
+  if (raw.includes('\u00a7')) throw new HttpError(400, 'Formatting codes (\u00a7) cannot be sent.');
   if (text.length < 1) throw new HttpError(400, `${what} is empty.`);
   if (text.length > 256) throw new HttpError(400, `${what} is too long (at most 256 characters).`);
   if (text.startsWith('/')) {
