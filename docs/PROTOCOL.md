@@ -84,6 +84,12 @@ after the whole frame is safely stored. The buffer is bounded (5,000 events / 4 
 the oldest `chat` events are dropped first, then the oldest `activity` events; `sample` and
 `session` events are dropped last.
 
+Sizes: one event is at most 16 KB of JSON (the mod refuses to buffer a larger one) and the mod
+keeps one `events` frame under 256 KB, so the backend must accept text frames of at least 512 KB.
+The mod sends one `events` frame at a time and the next one after the `ack`. If a connection ends
+while a frame waits for its `ack`, the next frames are smaller (half the events, down to one), and
+an event that fails three times on its own is dropped, so one bad event cannot block the stream.
+
 **cmd** — the progress of a command the backend sent.
 
     {"t":"cmd","id":"<command uuid>","status":"received|executing|completed|failed","message":"Sold 21 fish.","ts":<ms>}
@@ -163,6 +169,9 @@ The mod:
 1. Rejects (status `failed`) a command whose `id` it has already seen, whose `seq` is not greater
    than the highest `seq` it has accepted (kept across restarts), or whose `expiresAt` has passed
    by its clock corrected with the backend's time. This is the replay protection.
+   The backend therefore numbers a device's commands above the `lastCommandSeq` of its latest
+   `hello`. Pairing starts the numbering again: the mod sets its highest accepted `seq` to 0
+   whenever it is paired, so a newly paired device says `"lastCommandSeq":0`.
 2. Answers `received` at once (from the network thread).
 3. Runs it on the game's client thread, answers `executing`, then `completed` or `failed` with a
    message a person can read. A command that takes time (`sell`, `screenshot`, `return_to_spot`)

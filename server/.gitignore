@@ -1,0 +1,5 @@
+node_modules/
+dist/
+.env
+# token file written by dev/simulate-device.ts
+dev/.sim-device.json

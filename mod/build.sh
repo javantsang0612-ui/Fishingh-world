@@ -10,11 +10,22 @@ jdk="${JAVA25_BIN:-/usr/lib/jvm/java-25-openjdk-amd64/bin}"
 out="${1:?classes dir}"; tout="${2:-}"
 [ -f "$cp_file" ] || { echo "No classpath file at $cp_file (set MOD_CP_FILE)"; exit 2; }
 cp="$(cat "$cp_file")"
+# The classpath entries are relative to the folder that holds the deps folder.
+case "$out" in /*) ;; *) out="$PWD/$out";; esac
+if [ -n "$tout" ]; then case "$tout" in /*) ;; *) tout="$PWD/$tout";; esac; fi
+cd "$(dirname "$cp_file")/.."
 mkdir -p "$out"
-"$jdk/javac" -Xlint:-rawtypes,-unchecked -proc:none --release 25 -cp "$cp" -d "$out" $(find "$here/src/io" -name '*.java') 2>&1 | grep -v '^Note:\|^Picked up' || true
+"$jdk/javac" -Xlint:-rawtypes,-unchecked -proc:none --release 25 -cp "$cp" -d "$out" $(find "$here/src/io" -name '*.java') 2>&1 | grep -v '^Note:\|^Picked up' | head -40 || true
 [ -n "$(find "$out" -name 'AutoFishClient.class')" ] || { echo "Compile failed"; exit 1; }
 if [ -n "$tout" ]; then
   mkdir -p "$tout"
   "$jdk/javac" -proc:none --release 25 -cp "$out:$cp" -d "$tout" $(find "$here/tests" -name '*.java') 2>&1 | grep -v '^Note:\|^Picked up' || true
   "$jdk/java" -cp "$tout:$out:$cp" io.github.worldautofish.OfflineTests 2>&1 | grep -v '^Picked up' | grep -v '^PASS' | tail -15
+  # The cloud package runs outside the game, so it must not use the game's classes.
+  if grep -rlE '^import (static )?(net\.minecraft|com\.mojang|net\.fabricmc)\.' "$here/src/io/github/worldautofish/cloud"; then
+    echo "The cloud package must not import Minecraft, Mojang or Fabric classes"; exit 1
+  fi
+  # Its tests talk to a stand-in backend on 127.0.0.1 and keep their files under the test classes dir.
+  mkdir -p "$tout/cloud-tests-work"
+  "$jdk/java" -Dcloudtests.dir="$tout/cloud-tests-work" -cp "$tout:$out:$cp" io.github.worldautofish.cloud.CloudTests 2>&1 | grep -v '^Picked up' | grep -v '^PASS' | tail -40
 fi
