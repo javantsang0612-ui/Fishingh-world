@@ -1,3 +1,4 @@
+import { cn } from "../lib/cn.ts";
 import { useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight, Camera } from "lucide-react";
@@ -92,11 +93,15 @@ export function OverviewPage() {
             <Row label="Game" title={device.lastSeenAt ? formatFull(device.lastSeenAt) : undefined}>
               <Chain ok={device.online} good={device.name} bad={`Offline · ${timeAgo(device.lastSeenAt, serverNow)}`} />
             </Row>
-            <Row label="Minecraft"><Chain ok={state?.inWorld === true} good={state?.server ?? "On the server"} bad={device.online ? "Not on the server" : "Unknown"} warn={device.online} /></Row>
-            <Row label="Routine">
-              <span className="live-figure">{state ? activityLabel(state.mod.status) : "–"}{state && extraDetail(state.mod.detail, activityLabel(state.mod.status)) ? <span className="text-fg-2"> · {state.mod.detail}</span> : null}</span>
+            <Row label="Minecraft">
+              {status.stale
+                ? <span className="text-fg-3">{state?.inWorld && state.server ? `Last known: ${state.server}` : "Unknown"}</span>
+                : <Chain ok={state?.inWorld === true} good={state?.server ?? "On the server"} bad="Not on the server" warn />}
             </Row>
-            <Row label="Island"><span className="live-figure">{state?.island ?? "–"}</span></Row>
+            <Row label="Routine" title={status.stale ? "Last known, from before the connection was lost" : undefined}>
+              <span className={cn("live-figure", status.stale && "text-fg-3")}>{status.stale && state ? "Last known: " : null}{state ? activityLabel(state.mod.status) : "–"}{state && extraDetail(state.mod.detail, activityLabel(state.mod.status)) ? <span className="text-fg-2"> · {state.mod.detail}</span> : null}</span>
+            </Row>
+            <Row label="Island"><span className={cn("live-figure", status.stale && "text-fg-3")}>{state?.island ?? "–"}</span></Row>
             <Row label="Inventory">
               {inv ? (
                 <span className="live-figure inline-flex items-center gap-2">
