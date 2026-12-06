@@ -94,12 +94,12 @@ record VendorMenu(String title, AbstractContainerMenu container, Inventory inven
       return false;
    }
 
-   /** A fish in the player's inventory part of this menu, skipping the given slots. */
+   /** A fish worth selling in the player's inventory part of this menu (never junk), skipping the given slots. */
    Slot nextFish(Set<Integer> skip) {
       for (Slot slot : this.container.slots) {
          int index = slot.getContainerSlot();
          if (slot.container == this.inventory && index >= 0 && index < 36 && slot.isActive() && !skip.contains(slot.index)
-            && CatchFilter.isFish(slot.getItem())) {
+            && CatchFilter.isFish(slot.getItem()) && CatchFilter.classify(slot.getItem()) != CatchFilter.Decision.DROP) {
             return slot;
          }
       }

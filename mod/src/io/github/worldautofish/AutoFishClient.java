@@ -74,12 +74,6 @@ public final class AutoFishClient implements ClientModInitializer {
    private static final AutoFishClient SESSION = new AutoFishClient();
    /** Go and sell once this many inventory slots or fewer are free. */
    private static final int SELL_AT_FREE_SLOTS = 8;
-   /**
-    * With an inventory so full of other things that few fish fit in it, a trip at that point would
-    * be made for a handful of fish, over and over: then wait for this many fish, or this few free slots.
-    */
-   private static final int WORTH_SELLING_FISH = 8;
-   private static final int SELL_ANYWAY_AT_FREE_SLOTS = 4;
    /** Pause after reeling in before casting again, in ticks (20 ticks = 1 s). */
    private static final int RECAST_MIN_TICKS = 6;
    private static final int RECAST_MAX_TICKS = 10;
@@ -1158,11 +1152,12 @@ public final class AutoFishClient implements ClientModInitializer {
       }
       // During a frenzy keep fishing until the inventory is completely full.
       int fishToSell = lowSpace ? this.countFish(false) : 0;
-      // Selling starts at 8 free slots; the junk goes into /trash when the inventory is full, or
-      // when it is what fills the space and there are too few fish to be worth a trip to sell.
-      boolean trash = (full || lowSpace && fishToSell < WORTH_SELLING_FISH) && (!this.frenzyActive || full) && this.trashDue();
-      boolean sell = !trash && fishToSell > 0 && (!this.frenzyActive || full)
-         && (fishToSell >= WORTH_SELLING_FISH || this.freeSlots() <= SELL_ANYWAY_AT_FREE_SLOTS);
+      // Once the inventory is full, the junk goes into /trash. Then, if the good fish alone still
+      // leave 8 or fewer slots free, they are sold; otherwise fishing goes on until it is full
+      // again. A full inventory with no junk left is sold straight away. Junk is never sold.
+      boolean trash = full && this.trashDue();
+      boolean saleCheck = this.saleCheckAfterTrash && !this.frenzyActive;
+      boolean sell = !trash && fishToSell > 0 && (full || saleCheck && lowSpace);
       if (hook != null && hook == this.reeledBobber) {
          // The server has not taken the bobber back yet (lag): give it up to two seconds in all.
          if (++this.reelWaitTicks > REEL_TIMEOUT_TICKS) {
@@ -1171,8 +1166,11 @@ public final class AutoFishClient implements ClientModInitializer {
       } else if (hook == null) {
          this.reeledBobber = null;
          this.splashedBobber = null;
-         // Junk into /trash (never thrown into the water) when full, else sell at 8 free slots.
-         // Not during a frenzy, which keeps casting until the inventory is full.
+         if (saleCheck) {
+            this.saleCheckAfterTrash = false;
+         }
+         // Junk into /trash first (never thrown into the water), then sell what is left if space is
+         // still short. Not during a frenzy, which keeps casting until the inventory is full.
          if (trash) {
             this.startTrash(mc);
          } else if (sell) {
@@ -1187,7 +1185,7 @@ public final class AutoFishClient implements ClientModInitializer {
             this.delay = 20;
             this.dryTicks = 0;
          }
-      } else if (sell || full || trash && lowSpace) {
+      } else if (sell || full || trash) {
          this.reel(mc, hand, hook);
       } else if (hook.level().getFluidState(hook.blockPosition()).is(FluidTags.WATER)) {
          this.dryTicks = 0;
@@ -1450,6 +1448,8 @@ public final class AutoFishClient implements ClientModInitializer {
    private ItemStack trashStackBefore = ItemStack.EMPTY;
    private final Set<Integer> trashSkipped = new HashSet<>();
    private long trashRetryAt;
+   /** Just after /trash: sell if the good fish still leave 8 or fewer slots free. */
+   private boolean saleCheckAfterTrash;
 
    /** An item in the player's inventory (main 36 slots) that is junk: what the mod used to throw out. */
    private boolean isTrash(Slot slot) {
@@ -1571,6 +1571,7 @@ public final class AutoFishClient implements ClientModInitializer {
          // Closing the /trash menu deletes what is in it.
          this.player.closeContainer();
       }
+      this.saleCheckAfterTrash = true;
       if (this.trashMoved > 0) {
          message(mc, "Put " + this.trashMoved + " junk item" + (this.trashMoved == 1 ? "" : "s") + " in /trash. Back to fishing.");
       } else {
@@ -3364,7 +3365,8 @@ public final class AutoFishClient implements ClientModInitializer {
       int var2 = 0;
 
       for (ItemStack var4 : this.player.getInventory().getNonEquipmentItems()) {
-         if (CatchFilter.isFish(var4) && (!var1 || CatchFilter.classify(var4) == CatchFilter.Decision.PROTECTED)) {
+         // Fish worth selling: junk (what goes into /trash) is never counted or sold.
+         if (CatchFilter.isFish(var4) && (var1 ? CatchFilter.classify(var4) == CatchFilter.Decision.PROTECTED : CatchFilter.classify(var4) != CatchFilter.Decision.DROP)) {
             var2 += var4.getCount();
          }
       }
