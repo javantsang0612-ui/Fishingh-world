@@ -74,8 +74,6 @@ public final class AutoFishClient implements ClientModInitializer {
    private static final AutoFishClient SESSION = new AutoFishClient();
    /** Go and sell once this many inventory slots or fewer are free. */
    private static final int SELL_AT_FREE_SLOTS = 8;
-   /** The junk goes into /trash from this many free slots on, before selling starts at {@link #SELL_AT_FREE_SLOTS}. */
-   private static final int TRASH_AT_FREE_SLOTS = 10;
    /**
     * With an inventory so full of other things that few fish fit in it, a trip at that point would
     * be made for a handful of fish, over and over: then wait for this many fish, or this few free slots.
@@ -1160,8 +1158,9 @@ public final class AutoFishClient implements ClientModInitializer {
       }
       // During a frenzy keep fishing until the inventory is completely full.
       int fishToSell = lowSpace ? this.countFish(false) : 0;
-      // Junk first, then selling: while there is junk to put in /trash, no sale starts.
-      boolean trash = this.freeSlots() <= TRASH_AT_FREE_SLOTS && (!this.frenzyActive || full) && this.trashDue();
+      // Selling starts at 8 free slots; the junk goes into /trash when the inventory is full, or
+      // when it is what fills the space and there are too few fish to be worth a trip to sell.
+      boolean trash = (full || lowSpace && fishToSell < WORTH_SELLING_FISH) && (!this.frenzyActive || full) && this.trashDue();
       boolean sell = !trash && fishToSell > 0 && (!this.frenzyActive || full)
          && (fishToSell >= WORTH_SELLING_FISH || this.freeSlots() <= SELL_ANYWAY_AT_FREE_SLOTS);
       if (hook != null && hook == this.reeledBobber) {
@@ -1172,8 +1171,8 @@ public final class AutoFishClient implements ClientModInitializer {
       } else if (hook == null) {
          this.reeledBobber = null;
          this.splashedBobber = null;
-         // From 10 free slots the junk goes into /trash (never thrown into the water); at 8 the fish
-         // that remain are sold. Not during a frenzy, which keeps casting until the inventory is full.
+         // Junk into /trash (never thrown into the water) when full, else sell at 8 free slots.
+         // Not during a frenzy, which keeps casting until the inventory is full.
          if (trash) {
             this.startTrash(mc);
          } else if (sell) {
