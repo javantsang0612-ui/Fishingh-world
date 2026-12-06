@@ -25,7 +25,7 @@ Conventions
   8 characters from `ABCDEFGHJKLMNPQRSTUVWXYZ23456789`, shown as `XXXX-XXXX`; the mod may send it
   with or without the dash, in any letter case.
 - The token is shown to nobody and returned exactly once. The backend stores only its SHA-256.
-  The mod stores it in `config/world-autofish-cloud.json` and never logs, renders or uploads it.
+  The mod stores it in `config/world_autofish/cloud/world-autofish-cloud.json` and never logs, renders or uploads it.
 - Every later request from the mod carries `Authorization: Bearer <token>`.
 
 `POST /api/device/unpair` (Bearer) → `200 {"ok": true}`. Revokes the calling device's token.

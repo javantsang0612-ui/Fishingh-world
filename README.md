@@ -62,7 +62,8 @@ The online part is optional. With no pairing the mod works exactly as before, fu
 - **Settings**: token value (for combined earnings), where earnings are read from, screenshot
   interval and retention, chat forwarding, allowed commands, notifications, time zone, paired
   games, password.
-- **In-game**: a movable statistics panel (F10) and an online settings screen (F12).
+- **In-game**: a statistics panel (F10) you can drag, scale and trim, and an online settings
+  screen (F12).
 
 Phones work too: the sidebar becomes a bottom bar.
 
@@ -233,15 +234,17 @@ Fabric API.
 1. On the website, open **Settings → Paired games → Create pairing code**. The code is
    valid for 10 minutes and works once.
 2. In Minecraft, press **F12** (Online settings). Enter the website's address (the one shown
-   under the code), the code, and a name for this computer, then press **Pair**.
+   under the code) and press **Save**, then enter the code and press **Pair**. The game is listed
+   as *<your player name>'s Minecraft*; rename it on the website if you like.
 3. The game appears under Paired games as Online, and the Overview fills in.
 
 The game gets its own key, which you can **Revoke** on the website at any time. Revoking ends
-its connection immediately. **Unpair** in the game does the same from the other side. The key
-is kept in `.minecraft/config/world-autofish-cloud.json`; it never appears in logs,
+its connection immediately. **Revoke access** in F12 does the same from the game's side. The key
+is kept in `.minecraft/config/world_autofish/cloud/world-autofish-cloud.json`; it never appears in logs,
 screenshots, chat or the panel. Only a hash of it is stored on the server.
 
-F12 also has an **Online features** switch that disconnects without unpairing. With it off,
+F12 also has a switch that turns the online features off without unpairing, and a
+**Disconnect** button that disconnects until the next start of Minecraft. With the switch off,
 or with no pairing, the mod makes no network connections at all.
 
 ## Using it
@@ -253,8 +256,8 @@ or with no pairing, the mod makes no network connections at all.
 | F8 | Turn autofishing on or off |
 | F9 | Sell to Captain Pinkfin now |
 | F7 | Turn coal mining on or off |
-| F10 | Show or hide the statistics panel (hold to move it) |
-| F12 | Online settings: pairing, connection status, panel options |
+| F10 | Show or hide the statistics panel |
+| F12 | Online settings: pairing, connection status, and **Statistics panel…** to move, resize and choose its lines |
 
 All keys can be changed in Minecraft's **Controls** menu under *World Autofish*.
 
@@ -339,7 +342,7 @@ CSV, offline display) were also checked in a real browser against the backend an
 | *Request refused: wrong origin*, or sign-in loops | `PUBLIC_ORIGIN` does not match the address in the browser (check http vs https and `www.`). Behind a proxy, set `TRUST_PROXY=1`. |
 | Earnings stay at 0 | Check the scoreboard preview on Settings → Earnings. Set the money and token labels, or switch to chat. Unclear readings are listed in Activity Logs. |
 | Combined earnings shows *–* | Set the value of one token under Settings → Earnings. |
-| No screenshots | Check the switch on Remote Control. Screenshots are only taken while the game is on the server, and skipped while a menu is open over the world. |
+| No screenshots | Check the switch on Remote Control. Screenshots are only taken while the game is on the server, and not while the mod's own settings screens are open (it tries again a minute later). |
 | No browser notifications | Allow notifications for the site in the browser, then pick events under Settings → Notifications. |
 | `DATABASE_URL is not set` at start | Set it in `server/.env` (local) or in the host's environment settings. |
 | Database errors on Neon after weeks of 24/7 | The free compute allowance is used up. See [Costs](#costs). |
