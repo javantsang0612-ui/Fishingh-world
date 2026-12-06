@@ -2,6 +2,7 @@ package io.github.worldautofish;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -11,6 +12,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.ClipContext.Block;
 import net.minecraft.world.level.ClipContext.Fluid;
@@ -19,9 +21,11 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.HitResult.Type;
+import net.minecraft.world.phys.shapes.CollisionContext;
 
 final class CoalMinePlanner {
    private static final int SCAN_RADIUS = 12;
+   private static final int SCAN_HEIGHT = 6;
    private static final int MAX_ROUTE_ATTEMPTS = 12;
    private static final Direction[] FACES = Direction.values();
 
@@ -37,40 +41,93 @@ final class CoalMinePlanner {
       return var0.is(Blocks.COAL_ORE) || var0.is(Blocks.DEEPSLATE_COAL_ORE);
    }
 
-   static CoalMinePlanner.Target find(ClientLevel var0, LocalPlayer var1, Set<BlockPos> var2) {
-      ArrayList<BlockPos> var3 = new ArrayList<>();
-      BlockPos var4 = var1.blockPosition();
+   static boolean isFiller(BlockState state) {
+      return state.is(Blocks.STONE) || state.is(Blocks.COBBLESTONE);
+   }
 
-      for (BlockPos var6 : BlockPos.betweenClosed(var4.offset(-12, -6, -12), var4.offset(12, 6, 12))) {
-         if (var0.hasChunk(var6.getX() >> 4, var6.getZ() >> 4) && !var2.contains(var6) && isCoal(var0.getBlockState(var6)) && hasExposedFace(var0, var6)) {
-            var3.add(var6.immutable());
+   static boolean isMineable(BlockState state) {
+      return isCoal(state) || isFiller(state);
+   }
+
+   static Target find(ClientLevel level, LocalPlayer player, Set<BlockPos> skipped) {
+      List<BlockPos> coal = new ArrayList<>();
+      List<BlockPos> exposedCoal = new ArrayList<>();
+      List<BlockPos> filler = new ArrayList<>();
+      BlockPos origin = player.blockPosition();
+      for (BlockPos pos : BlockPos.betweenClosed(
+         origin.offset(-SCAN_RADIUS, -SCAN_HEIGHT, -SCAN_RADIUS), origin.offset(SCAN_RADIUS, SCAN_HEIGHT, SCAN_RADIUS))) {
+         if (!level.hasChunk(pos.getX() >> 4, pos.getZ() >> 4) || skipped.contains(pos)) {
+            continue;
          }
-      }
-
-      Vec3 var10 = var1.getEyePosition();
-      var3.sort(Comparator.comparingDouble(var1x -> var10.distanceToSqr(Vec3.atCenterOf(var1x))));
-      ArrayList<BlockPos> var11 = new ArrayList<>();
-
-      for (BlockPos var8 : var3) {
-         BlockHitResult var9 = visibleHit(var0, var1, var10, var8);
-         if (var9 != null) {
-            if (withinReach(var1, var10, var9, 0.0) && !supportsPlayer(var1.position(), var1.getBbWidth() / 2.0F, var8)) {
-               return new CoalMinePlanner.Target(var8, List.of());
+         BlockState state = level.getBlockState(pos);
+         if (isCoal(state)) {
+            BlockPos ore = pos.immutable();
+            coal.add(ore);
+            if (hasExposedFace(level, pos)) {
+               exposedCoal.add(ore);
             }
-
-            if (var1.onGround() && var11.size() < 12) {
-               var11.add(var8);
-            }
+         } else if (isFiller(state) && hasExposedFace(level, pos)) {
+            filler.add(pos.immutable());
          }
       }
 
-      for (BlockPos var13 : var11) {
-         List<Vec3> var14 = approach(var0, var1, var13);
-         if (!var14.isEmpty()) {
-            return new CoalMinePlanner.Target(var13, var14);
+      Vec3 eye = player.getEyePosition();
+      Comparator<BlockPos> nearest = Comparator.comparingDouble(pos -> eye.distanceToSqr(Vec3.atCenterOf(pos)));
+      exposedCoal.sort(nearest);
+      Target target = findReachable(level, player, eye, exposedCoal);
+      if (target != null) {
+         return target;
+      }
+
+      coal.sort(nearest);
+      Set<BlockPos> blockers = new LinkedHashSet<>();
+      CollisionContext collision = CollisionContext.of(player);
+      for (BlockPos ore : coal) {
+         BlockPos blocker = firstFillerToward(level, eye, ore, collision);
+         if (blocker != null && !skipped.contains(blocker)) {
+            blockers.add(blocker);
+         }
+      }
+      target = findReachable(level, player, eye, blockers);
+      if (target != null) {
+         return target;
+      }
+
+      filler.sort(nearest);
+      return findReachable(level, player, eye, filler);
+   }
+
+   static BlockPos firstFillerToward(BlockGetter level, Vec3 eye, BlockPos ore, CollisionContext collision) {
+      BlockHitResult hit = level.clip(new ClipContext(eye, Vec3.atCenterOf(ore), Block.COLLIDER, Fluid.NONE, collision));
+      BlockPos pos = hit.getBlockPos();
+      return hit.getType() == Type.BLOCK && isFiller(level.getBlockState(pos)) ? pos.immutable() : null;
+   }
+
+   private static Target findReachable(ClientLevel level, LocalPlayer player, Vec3 eye, Iterable<BlockPos> candidates) {
+      List<BlockPos> routeCandidates = new ArrayList<>();
+      Vec3 feet = player.position();
+      double halfWidth = player.getBbWidth() / 2.0F;
+      double reachToCenter = player.blockInteractionRange() + 1.0;
+      for (BlockPos pos : candidates) {
+         boolean tryRoute = player.onGround() && routeCandidates.size() < MAX_ROUTE_ATTEMPTS;
+         if (!tryRoute && eye.distanceToSqr(Vec3.atCenterOf(pos)) > reachToCenter * reachToCenter) {
+            continue;
+         }
+         BlockHitResult hit = visibleHit(level, player, eye, pos);
+         if (hit != null && withinReach(player, eye, hit, 0.0) && !supportsPlayer(feet, halfWidth, pos)) {
+            return new Target(pos, List.of());
+         }
+         if (tryRoute && hit != null) {
+            routeCandidates.add(pos);
          }
       }
 
+      for (BlockPos pos : routeCandidates) {
+         List<Vec3> path = approach(level, player, pos);
+         if (!path.isEmpty()) {
+            return new Target(pos, path);
+         }
+      }
       return null;
    }
 
@@ -106,8 +163,8 @@ final class CoalMinePlanner {
 
       for (int var16 = 0; var16 < Math.min(var4.size(), 6); var16++) {
          Vec3 var17 = (Vec3)var4.get(var16);
-         List var18 = WalkPath.find(var3, var1.position(), var17);
-         if (!var18.isEmpty() && ((Vec3)var18.getLast()).distanceToSqr(var17) <= 0.16) {
+         List<Vec3> var18 = WalkPath.find(var3, var1.position(), var17);
+         if (!var18.isEmpty() && var18.getLast().distanceToSqr(var17) <= 0.16) {
             return var18;
          }
       }

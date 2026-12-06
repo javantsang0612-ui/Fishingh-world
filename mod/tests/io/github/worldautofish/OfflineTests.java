@@ -1,9 +1,20 @@
 package io.github.worldautofish;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import net.minecraft.SharedConstants;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.Bootstrap;
 import net.minecraft.util.Mth;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.CollisionContext;
 
 public class OfflineTests {
    static int fails = 0;
@@ -45,7 +56,42 @@ public class OfflineTests {
       System.out.println((ok ? "PASS " : "FAIL ") + what + " -> " + got + (ok ? "" : " (wanted " + want + ")"));
    }
 
+   static void miningChecks() {
+      SharedConstants.tryDetectVersion();
+      Bootstrap.bootStrap();
+      BlockPos coal = new BlockPos(4, 64, 0);
+      BlockPos cobblestone = new BlockPos(1, 64, 0);
+      BlockPos stone = new BlockPos(2, 64, 0);
+      Map<BlockPos, BlockState> blocks = new HashMap<>();
+      blocks.put(coal, Blocks.COAL_ORE.defaultBlockState());
+      blocks.put(cobblestone, Blocks.COBBLESTONE.defaultBlockState());
+      blocks.put(stone, Blocks.STONE.defaultBlockState());
+      BlockGetter mine = new BlockGetter() {
+         public BlockState getBlockState(BlockPos pos) { return blocks.getOrDefault(pos, Blocks.AIR.defaultBlockState()); }
+         public FluidState getFluidState(BlockPos pos) { return getBlockState(pos).getFluidState(); }
+         public BlockEntity getBlockEntity(BlockPos pos) { return null; }
+         public int getHeight() { return 384; }
+         public int getMinY() { return -64; }
+      };
+
+      Vec3 eye = new Vec3(0.5, 64.5, 0.5);
+      CollisionContext collision = CollisionContext.empty();
+      check("dig the first cobblestone toward buried coal", CoalMinePlanner.firstFillerToward(mine, eye, coal, collision), cobblestone);
+      blocks.remove(cobblestone);
+      check("chain through the next stone toward buried coal", CoalMinePlanner.firstFillerToward(mine, eye, coal, collision), stone);
+      blocks.remove(stone);
+      check("exposed coal needs no tunneling", CoalMinePlanner.firstFillerToward(mine, eye, coal, collision), null);
+      blocks.put(cobblestone, Blocks.BEDROCK.defaultBlockState());
+      blocks.put(stone, Blocks.STONE.defaultBlockState());
+      check("do not tunnel through bedrock to a stone behind it", CoalMinePlanner.firstFillerToward(mine, eye, coal, collision), null);
+      check("stone can be mined as a fallback", CoalMinePlanner.isMineable(blocks.get(stone)), true);
+      check("cobblestone can be mined as a fallback", CoalMinePlanner.isMineable(Blocks.COBBLESTONE.defaultBlockState()), true);
+      check("the miner does not target bedrock", CoalMinePlanner.isMineable(blocks.get(cobblestone)), false);
+      check("a block supporting the player is detected", CoalMinePlanner.supportsPlayer(new Vec3(0.5, 65, 0.5), 0.3, new BlockPos(0, 64, 0)), true);
+   }
+
    public static void main(String[] a) {
+      miningChecks();
       // --- Math game text
       check("plain", FishingMathGame.solve("8 + 6 = ?"), 14L);
       check("colour codes", FishingMathGame.solve("§a8 §2+ §96 §b= §a?"), 14L);
