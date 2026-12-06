@@ -321,6 +321,7 @@ public final class AutoFishClient implements ClientModInitializer {
    };
    private ShoreSpotFinder.Spot islandFishingSpot;
    private int shoreSearchTicks;
+   private static final int MINE_RESET_SETTLE_TICKS = 6;
    private CoalMinePlanner.Target miningTarget;
    private final Map<BlockPos, Long> skippedMiningBlocks = new HashMap<>();
    private boolean breakingBlock;
@@ -431,24 +432,31 @@ public final class AutoFishClient implements ClientModInitializer {
       }
    }
 
-   public static void afterServerPosition(ClientPacketListener var0) {
-      Minecraft var1 = Minecraft.getInstance();
-      if (hasActiveSession(var1)
-         && SESSION.connection == var0
-         && SESSION.lastLevel == var1.level
-         && SESSION.lastPosition != null
-         && var1.player.isAlive()
-         && var1.player.position().distanceToSqr(SESSION.lastPosition) >= 16.0) {
-         if (SESSION.phase == AutoFishClient.Phase.MINE_COAL) {
-            SESSION.stop(var1, "Mining stopped after the server moved you.");
-         } else if (SESSION.phase == AutoFishClient.Phase.LEAVE_WATER) {
-            // Our own /fishing to get out of the water and sell: leaveWater() carries on from here.
-         } else {
-            SESSION.beginShoreSearch(var1, false);
-         }
-
-         SESSION.lastPosition = var1.player.position();
+   public static void afterServerPosition(ClientPacketListener listener) {
+      Minecraft mc = Minecraft.getInstance();
+      if (!hasActiveSession(mc) || SESSION.connection != listener || SESSION.lastLevel != mc.level
+         || SESSION.lastPosition == null || !mc.player.isAlive()) {
+         return;
       }
+
+      Vec3 position = mc.player.position();
+      boolean mining = SESSION.phase == AutoFishClient.Phase.MINE_COAL;
+      if (mining && position.y - SESSION.lastPosition.y >= 2.0) {
+         SESSION.resetCoalMining(mc);
+         SESSION.resetWalkingPath();
+         SESSION.walk = false;
+         SESSION.jump = false;
+         SESSION.delay = MINE_RESET_SETTLE_TICKS;
+      } else if (position.distanceToSqr(SESSION.lastPosition) >= 16.0) {
+         if (mining) {
+            SESSION.stop(mc, "Mining stopped after the server moved you.");
+         } else if (SESSION.phase != AutoFishClient.Phase.LEAVE_WATER) {
+            SESSION.beginShoreSearch(mc, false);
+         }
+      } else {
+         return;
+      }
+      SESSION.lastPosition = position;
    }
 
    private void tick(Minecraft mc) {
@@ -2924,65 +2932,65 @@ public final class AutoFishClient implements ClientModInitializer {
       }
    }
 
-   private void mineCoal(Minecraft var1) {
-      ClientLevel var2 = var1.level;
+   private void mineCoal(Minecraft mc) {
+      ClientLevel level = mc.level;
       if (!CoalMinePlanner.hasPickaxe(this.player.getMainHandItem())) {
-         this.stop(var1, "Mining stopped. Equip a pickaxe and press F7.");
-      } else if (this.player.isUsingItem()) {
-         this.stopCoalBreak(var1);
-      } else {
+         this.stop(mc, "Mining stopped. Equip a pickaxe and press F7.");
+         return;
+      }
+      if (this.player.isUsingItem()) {
+         this.stopCoalBreak(mc);
+         return;
+      }
+      if (this.miningTarget == null) {
+         if (this.delay > 0) {
+            this.delay--;
+            return;
+         }
+         this.skippedMiningBlocks.values().removeIf(until -> until <= level.getGameTime());
+         this.miningTarget = CoalMinePlanner.find(level, this.player, this.skippedMiningBlocks.keySet());
          if (this.miningTarget == null) {
-            if (this.delay > 0) {
-               this.delay--;
-               return;
-            }
-
-            this.skippedMiningBlocks.values().removeIf(var1x -> var1x <= var2.getGameTime());
-            this.miningTarget = CoalMinePlanner.find(var2, this.player, this.skippedMiningBlocks.keySet());
-            if (this.miningTarget == null) {
-               this.delay = 12;
-               return;
-            }
-
-            this.resetWalkingPath();
-            this.walkingPath = this.miningTarget.path();
+            this.delay = 12;
+            return;
          }
+         this.resetWalkingPath();
+         this.walkingPath = this.miningTarget.path();
+      }
 
-         BlockPos var3 = this.miningTarget.block();
-         if (var2.hasChunk(var3.getX() >> 4, var3.getZ() >> 4) && CoalMinePlanner.isCoal(var2.getBlockState(var3))) {
-            Vec3 var4 = this.player.getEyePosition();
-            BlockHitResult var5 = CoalMinePlanner.visibleHit(var2, this.player, var4, var3);
-            if (var5 != null
-               && CoalMinePlanner.withinReach(this.player, var4, var5, 0.0)
-               && !CoalMinePlanner.supportsPlayer(this.player.position(), this.player.getBbWidth() / 2.0F, var3)) {
-               Vec3 var6 = var5.getLocation().subtract(var4);
-               float var7 = (float)Math.toDegrees(Math.atan2(-var6.x, var6.z));
-               float var8 = (float)(-Math.toDegrees(Math.atan2(var6.y, var6.horizontalDistance())));
-               if (!this.aim(var7, var8)) {
-                  this.stopCoalBreak(var1);
-               } else {
-                  BlockHitResult var9 = CoalMinePlanner.aimedHit(var2, this.player, var3);
-                  if (var9 != null && ++this.mineAttemptTicks <= 200) {
-                     MultiPlayerGameMode var10 = var1.gameMode;
-                     boolean var11 = this.breakingBlock
-                        ? var10.continueDestroyBlock(var3, var9.getDirection())
-                        : var10.startDestroyBlock(var3, var9.getDirection());
-                     this.breakingBlock = var10.isDestroying();
-                     if (var11) {
-                        var2.addBreakingBlockEffect(var3, var9.getDirection());
-                        this.player.swing(InteractionHand.MAIN_HAND);
-                     }
-                  } else {
-                     this.skipMiningTarget(var1);
-                  }
-               }
-            } else {
-               this.walkToMiningTarget(var1);
-            }
-         } else {
-            this.clearMiningTarget(var1);
-            this.delay = 3;
-         }
+      BlockPos block = this.miningTarget.block();
+      if (!level.hasChunk(block.getX() >> 4, block.getZ() >> 4) || !CoalMinePlanner.isMineable(level.getBlockState(block))) {
+         this.clearMiningTarget(mc);
+         this.delay = 3;
+         return;
+      }
+      Vec3 eye = this.player.getEyePosition();
+      BlockHitResult hit = CoalMinePlanner.visibleHit(level, this.player, eye, block);
+      if (hit == null || !CoalMinePlanner.withinReach(this.player, eye, hit, 0.0)
+         || CoalMinePlanner.supportsPlayer(this.player.position(), this.player.getBbWidth() / 2.0F, block)) {
+         this.walkToMiningTarget(mc);
+         return;
+      }
+
+      Vec3 aim = hit.getLocation().subtract(eye);
+      float yaw = (float)Math.toDegrees(Math.atan2(-aim.x, aim.z));
+      float pitch = (float)-Math.toDegrees(Math.atan2(aim.y, aim.horizontalDistance()));
+      if (!this.aim(yaw, pitch)) {
+         this.stopCoalBreak(mc);
+         return;
+      }
+      BlockHitResult aimedHit = CoalMinePlanner.aimedHit(level, this.player, block);
+      if (aimedHit == null || ++this.mineAttemptTicks > 200) {
+         this.skipMiningTarget(mc);
+         return;
+      }
+      MultiPlayerGameMode gameMode = mc.gameMode;
+      boolean swung = this.breakingBlock
+         ? gameMode.continueDestroyBlock(block, aimedHit.getDirection())
+         : gameMode.startDestroyBlock(block, aimedHit.getDirection());
+      this.breakingBlock = gameMode.isDestroying();
+      if (swung) {
+         level.addBreakingBlockEffect(block, aimedHit.getDirection());
+         this.player.swing(InteractionHand.MAIN_HAND);
       }
    }
 
