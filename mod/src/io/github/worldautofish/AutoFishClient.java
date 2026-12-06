@@ -163,8 +163,9 @@ public final class AutoFishClient implements ClientModInitializer {
    private long retryAt;
    private int retries;
    private long retriedAt;
-   /** How long a walking phase has been held up by an open screen. */
+   /** How long a walking phase has been held up by an open screen, and by which one. */
    private int screenWaitTicks;
+   private Object screenWaitedOn;
    private boolean walk;
    private boolean jump;
    private boolean sprint;
@@ -410,7 +411,10 @@ public final class AutoFishClient implements ClientModInitializer {
    }
 
    public static void beforeServerTransfer() {
-      if (hasActiveSession(Minecraft.getInstance()) && SESSION.phase != AutoFishClient.Phase.MINE_COAL) {
+      Minecraft mc = Minecraft.getInstance();
+      // Also while waiting to start again by itself: the new island is where that happens.
+      boolean waiting = SESSION.retryAt != 0L && hasWorld(mc);
+      if (hasActiveSession(mc) && SESSION.phase != AutoFishClient.Phase.MINE_COAL || waiting) {
          SESSION.serverTransferDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60L);
       }
    }
@@ -472,9 +476,13 @@ public final class AutoFishClient implements ClientModInitializer {
          CrateBlocks.reset();
          this.clearModeState();
          this.phase = AutoFishClient.Phase.OFF;
-         this.session = false;
-         this.retryAt = 0L;
-         this.retries = 0;
+         if (this.serverTransferDeadline == 0L || System.nanoTime() - this.serverTransferDeadline >= 0L) {
+            // Not on the way to another island (left the server, or the move took too long): the
+            // session is over. A move under way carries on in the new world.
+            this.session = false;
+            this.retryAt = 0L;
+            this.retries = 0;
+         }
          this.toggle.consumeClick();
          this.sellKey.consumeClick();
          this.mineToggle.consumeClick();
@@ -493,6 +501,12 @@ public final class AutoFishClient implements ClientModInitializer {
          this.phase = AutoFishClient.Phase.OFF;
          this.vendor = null;
          this.vendorRootScreen = null;
+         // Arrived by a server move: the shore search below carries the session on. Joined anew: it is over.
+         this.retryAt = 0L;
+         if (!islandChanged) {
+            this.session = false;
+            this.retries = 0;
+         }
       }
 
       boolean refreshed = false;
@@ -504,9 +518,18 @@ public final class AutoFishClient implements ClientModInitializer {
          islandChanged |= running && !refreshed && this.player.isAlive();
          before = this.player != null ? this.player.position() : null;
          if (running && !refreshed && !this.player.isAlive() && this.session) {
-            // Died and came back somewhere else: nothing carries on from there, so start over shortly.
-            this.retryAt = this.clock + 200L;
-            message(mc, "You died, so autofishing was interrupted. Starting again by itself in 10 s (F8 switches it off).");
+            // Died and came back somewhere else: nothing carries on from there, so start over after the usual wait.
+            if (this.retries < MAX_RETRIES) {
+               int wait = RETRY_WAIT_SECONDS[Math.min(this.retries, RETRY_WAIT_SECONDS.length - 1)];
+               this.retryAt = this.clock + wait * 20L;
+               message(mc, "You died, so autofishing was interrupted. Starting again by itself in "
+                  + (wait >= 120 ? wait / 60 + " min" : wait + " s") + " (F8 switches it off).");
+            } else {
+               this.session = false;
+               this.retryAt = 0L;
+               this.retries = 0;
+               message(mc, "You died, so autofishing was interrupted. Gave up after " + MAX_RETRIES + " tries.");
+            }
          }
          this.resetCoalMining(mc);
          this.phase = AutoFishClient.Phase.OFF;
@@ -591,6 +614,7 @@ public final class AutoFishClient implements ClientModInitializer {
             }
          } else {
             this.screenWaitTicks = 0;
+            this.screenWaitedOn = null;
          }
       }
       if (openMenu != null && openMenu != this.player.inventoryMenu && FishingMathGame.looksLikeMathGame(openMenu, this.player.getInventory())) {
@@ -898,7 +922,14 @@ public final class AutoFishClient implements ClientModInitializer {
          this.screenWaitTicks = 0;
          return true;
       }
-      if (serverMenu && this.phase == AutoFishClient.Phase.FACE_VENDOR && screen instanceof AbstractContainerScreen<?>) {
+      Object waitedOn = serverMenu ? this.player.containerMenu : screen;
+      if (waitedOn != this.screenWaitedOn) {
+         // A different menu or screen than the one counted so far: its wait starts now.
+         this.screenWaitedOn = waitedOn;
+         this.screenWaitTicks = 0;
+      }
+      if (serverMenu && this.phase == AutoFishClient.Phase.FACE_VENDOR && screen instanceof AbstractContainerScreen<?> open
+         && this.looksLikeVendor(open)) {
          this.screenWaitTicks = 0;
          this.phase = AutoFishClient.Phase.OPEN_VENDOR;
          this.menuWait = MENU_WAIT_TICKS;
@@ -1503,13 +1534,14 @@ public final class AutoFishClient implements ClientModInitializer {
       if (SESSION.sellKey == null || !hasWorld(mc)) {
          return false;
       } else if (SESSION.mineToggle.matches(key) && SESSION.phase == AutoFishClient.Phase.MINE_COAL) {
-         SESSION.stop(mc, "Coal mining off.");
+         SESSION.stopForGood(mc, "Coal mining off.");
          return true;
-      } else if (SESSION.toggle.matches(key) && SESSION.phase != AutoFishClient.Phase.OFF) {
-         SESSION.stop(mc, "Autofishing off.");
+      } else if (SESSION.toggle.matches(key) && (SESSION.phase != AutoFishClient.Phase.OFF || SESSION.retryAt != 0L)) {
+         // The player's own stop, also while waiting to start again by itself: it stays off.
+         SESSION.stopForGood(mc, "Autofishing off.");
          return true;
       } else if (SESSION.sellKey.matches(key) && SESSION.isSelling()) {
-         SESSION.stop(mc, "Selling cancelled.");
+         SESSION.stopForGood(mc, "Selling cancelled.");
          return true;
       } else {
          return false;
@@ -2576,6 +2608,12 @@ public final class AutoFishClient implements ClientModInitializer {
       return mc.gui.screen() instanceof AbstractContainerScreen<?> screen && screen.getMenu() == this.player.containerMenu ? screen : null;
    }
 
+   /** Whether this open menu reads as the vendor's: its Sell button, or the page that takes the fish. */
+   private boolean looksLikeVendor(AbstractContainerScreen<?> screen) {
+      VendorMenu menu = this.describe(screen);
+      return menu.loaded() && (menu.sellButton() != null || menu.confirmButton() != null && menu.hasDepositSpace(Set.of()));
+   }
+
    private VendorMenu describe(AbstractContainerScreen<?> screen) {
       return new VendorMenu(screen.getTitle().getString(), screen.getMenu(), this.player.getInventory());
    }
@@ -2782,7 +2820,7 @@ public final class AutoFishClient implements ClientModInitializer {
       } else if (!keys.forward() && !keys.backward() && !keys.left() && !keys.right() && !keys.jump() && !keys.shift()) {
          return SESSION.walk;
       } else {
-         SESSION.stop(mc, "Automatic walking cancelled by movement.");
+         SESSION.stopForGood(mc, "Automatic walking cancelled by movement. Press F8 to resume.");
          return false;
       }
    }
@@ -3256,8 +3294,9 @@ public final class AutoFishClient implements ClientModInitializer {
             this.steerAlongPath(mc);
          }
          return;
-      } else {
-         this.shoreWaterTicks = 0;
+      } else if (this.shoreWaterTicks > 0) {
+         // Out of the water again; a tick in and a tick out in turn must still add up to "in the water".
+         this.shoreWaterTicks--;
       }
       if (this.walkingPath.isEmpty()) {
          // A new route (after getting stuck), worked out over a few ticks while standing still.
