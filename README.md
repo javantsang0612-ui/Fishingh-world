@@ -324,12 +324,18 @@ Use the mod only where the server's rules allow automation.
 
 | What | Command | Covers |
 | --- | --- | --- |
-| Backend | `cd server && npm test` | 102 tests against a real PostgreSQL (`TEST_DATABASE_URL`, default `postgres://autofish:autofish@127.0.0.1:5432/autofish_dev`): auth, pairing, ingest, sessions, analytics, commands, chat, screenshots, CSV |
-| Website | `cd web && npm test` | formatting and decimal maths |
-| Mod | `mod/build.sh …` | the offline routine tests, the cloud package's tests (pairing, queueing, reconnects, replays, earnings parsing, JPEG encoding), and a check that the cloud package imports no game classes |
+| Backend | `cd server && npm test` | 115 tests against a real PostgreSQL (`TEST_DATABASE_URL`, default `postgres://autofish:autofish@127.0.0.1:5432/autofish_dev`): auth and lockouts, origin checks, pairing and revocation, ingest without double counting, sessions, analytics and time zones, commands, chat, screenshots, CSV, both WebSockets |
+| Website | `cd web && npm test` | 28 tests: formatting, decimal maths, time-zone conversion, the live store's reconnects and command merging, chat merging, per-hour scaling |
+| Mod | `mod/build.sh <classes dir> <test dir>` | the offline routine tests, 211 checks of the game glue's plain-Java parts, 559 checks of the cloud package (pairing, queueing, reconnects, replays, earnings parsing, JPEG encoding), and a check that the cloud package imports no game classes |
+| Mod ↔ backend, end to end | see the comment at the top of `mod/tests/io/github/worldautofish/cloud/EndToEnd.java` | 187 checks: the mod's real networking code against a running backend: pairing, state, events, resends after lost acks and crashes, offline queueing, commands through every status, screenshot upload, settings push, revocation |
 
 The dashboard's flows (sign-in, commands through every status, chat, screenshots, settings,
-CSV, offline display) were also checked in a real browser against the backend and the simulator.
+CSV, offline display) were also checked in a real browser against the backend and the
+simulator, and the Docker image was built and run against a fresh database.
+
+What could not be tested here is the game itself: the in-game panel, the F12 screen, reading
+the real scoreboard, taking screenshots and running commands inside Minecraft have only been
+compiled and unit-tested, not played.
 
 ## Troubleshooting
 
