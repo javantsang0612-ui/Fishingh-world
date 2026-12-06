@@ -57,6 +57,13 @@ final class PathSteering {
          }
       }
 
+      /** A tick that must not count toward a stall, nor forget the count so far. Call before stalled(). */
+      void hold() {
+         if (this.stalledTicks > 0) {
+            this.stalledTicks--;
+         }
+      }
+
       void reset() {
          this.step = -1;
          this.stalledTicks = 0;

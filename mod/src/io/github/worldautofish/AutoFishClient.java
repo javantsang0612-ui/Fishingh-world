@@ -3285,7 +3285,7 @@ public final class AutoFishClient implements ClientModInitializer {
          }
          // In the water for a moment: keep walking the route, but do not give up on it from in here
          // (no new route, no "stuck"); getting out, or the restart above, settles it.
-         this.walkingProgress.reset();
+         this.walkingProgress.hold();
          if (this.walkingPath.isEmpty()) {
             return;
          }
