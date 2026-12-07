@@ -1453,12 +1453,25 @@ public final class AutoFishClient implements ClientModInitializer {
    private long trashRetryAt;
    /** Just after /trash: sell if the good fish still leave 8 or fewer slots free. */
    private boolean saleCheckAfterTrash;
+   /** This /trash round: how many tries so far, and how many junk items there were at the start. */
+   private final TrashRounds trashRounds = new TrashRounds();
 
    /** An item in the player's inventory (main 36 slots) that is junk: what the mod used to throw out. */
    private boolean isTrash(Slot slot) {
       int index = slot.getContainerSlot();
       return slot.container == this.player.getInventory() && index >= 0 && index < 36 && slot.hasItem() && slot.mayPickup(this.player)
          && CatchFilter.classify(slot.getItem()) == CatchFilter.Decision.DROP && !this.keepMultiplier(index);
+   }
+
+   /** Junk items (counted, not slots) in the inventory right now. */
+   private int junkCount() {
+      int count = 0;
+      for (Slot slot : this.player.inventoryMenu.slots) {
+         if (this.isTrash(slot)) {
+            count += slot.getItem().getCount();
+         }
+      }
+      return count;
    }
 
    private boolean trashDue() {
@@ -1475,6 +1488,7 @@ public final class AutoFishClient implements ClientModInitializer {
 
    private void startTrash(Minecraft mc) {
       this.phase = AutoFishClient.Phase.TRASH;
+      this.trashRounds.start(this.junkCount());
       this.trashState = 1;
       this.trashMoved = 0;
       this.trashSource = -1;
@@ -1485,7 +1499,10 @@ public final class AutoFishClient implements ClientModInitializer {
 
    /**
     * /trash opens a menu; every junk item goes in with a shift-click, and closing the menu deletes
-    * them. Nothing is ever thrown on the ground or into the water. Then back to fishing.
+    * them. Nothing is ever thrown on the ground or into the water. Then, once the server has had
+    * time to answer, the inventory is checked again: a click the server dropped (lag) leaves junk
+    * behind, and then /trash is done again, up to {@link TrashRounds#MAX_TRIES} times. Only once
+    * no junk is left (or the tries run out) does it go back to fishing, or to selling.
     */
    private void useTrash(Minecraft mc) {
       AbstractContainerScreen<?> screen = this.vendorScreen(mc);
@@ -1501,6 +1518,11 @@ public final class AutoFishClient implements ClientModInitializer {
       }
       switch (this.trashState) {
          case 1 -> {
+            if (menuOpen && this.trashRounds.tries() > 0) {
+               // The menu of an earlier /trash opened late (lag): use it.
+               this.trashState = 2;
+               return;
+            }
             if (mc.gui.screen() != null) {
                // A screen of the player's own (chat, say): wait for it.
                return;
@@ -1512,7 +1534,8 @@ public final class AutoFishClient implements ClientModInitializer {
          case 2 -> {
             if (!menuOpen) {
                if (--this.trashWait <= 0) {
-                  this.trashFailed(mc, false, "/trash did not open a menu.");
+                  // Maybe only lag: count it as a try and check the inventory, which sends /trash again.
+                  this.closeTrashAndCheck();
                }
                return;
             }
@@ -1528,8 +1551,8 @@ public final class AutoFishClient implements ClientModInitializer {
          }
          case 3 -> {
             if (!menuOpen) {
-               // Closed by someone else: whatever went in is gone; the rest waits for next time.
-               this.finishTrash(mc, false);
+               // Closed by someone else: whatever went in is gone; the check after it does the rest.
+               this.closeTrashAndCheck();
                return;
             }
             AbstractContainerMenu menu = screen.getMenu();
@@ -1557,7 +1580,7 @@ public final class AutoFishClient implements ClientModInitializer {
                }
             }
             if (next == null || !room) {
-               this.finishTrash(mc, true);
+               this.closeTrashAndCheck();
                return;
             }
             this.trashSource = next.index;
@@ -1565,21 +1588,61 @@ public final class AutoFishClient implements ClientModInitializer {
             mc.gameMode.handleContainerInput(menu.containerId, next.index, 0, ContainerInput.QUICK_MOVE, this.player);
             this.delay = Human.reaction(4, 8);
          }
-         default -> this.finishTrash(mc, menuOpen);
+         case 4 -> {
+            // Closed: give the server time to answer, then look at what is really left.
+            if (menuOpen) {
+               this.player.closeContainer();
+               return;
+            }
+            if (--this.trashWait > 0) {
+               return;
+            }
+            int left = this.junkCount();
+            if (this.trashRounds.again(left)) {
+               message(mc, left + " junk item" + (left == 1 ? " is" : "s are") + " still in the inventory (lag?). /trash again ("
+                  + (this.trashRounds.tries() + 1) + "/" + TrashRounds.MAX_TRIES + ").");
+               this.trashState = 1;
+               this.trashMoved = 0;
+               this.trashSource = -1;
+               this.trashSkipped.clear();
+               this.trashTicks = 0;
+               this.delay = Human.reaction(6, 12);
+            } else {
+               this.finishTrash(mc, left);
+            }
+         }
+         default -> this.finishTrash(mc, this.junkCount());
       }
    }
 
-   private void finishTrash(Minecraft mc, boolean menuOpen) {
-      if (menuOpen) {
-         // Closing the /trash menu deletes what is in it.
+   /** One /trash try is over: close its menu (which deletes what is in it) and check the inventory a little later. */
+   private void closeTrashAndCheck() {
+      if (this.player.containerMenu != this.player.inventoryMenu
+         && !FishingMathGame.looksLikeMathGame(this.player.containerMenu, this.player.getInventory())) {
          this.player.closeContainer();
       }
+      this.trashRounds.tried();
+      this.trashSource = -1;
+      this.trashState = 4;
+      this.trashWait = TrashRounds.CHECK_AFTER_TICKS;
+      this.delay = 0;
+   }
+
+   private void finishTrash(Minecraft mc, int left) {
+      if (this.player.containerMenu != this.player.inventoryMenu
+         && !FishingMathGame.looksLikeMathGame(this.player.containerMenu, this.player.getInventory())) {
+         this.player.closeContainer();
+      }
+      // Now that the junk is gone: sell if the good fish alone leave 8 or fewer slots free.
       this.saleCheckAfterTrash = true;
-      if (this.trashMoved > 0) {
-         message(mc, "Put " + this.trashMoved + " junk item" + (this.trashMoved == 1 ? "" : "s") + " in /trash. Back to fishing.");
+      int gone = this.trashRounds.gone(left);
+      if (left == 0) {
+         message(mc, "Put " + gone + " junk item" + (gone == 1 ? "" : "s") + " in /trash. Only good fish left.");
       } else {
-         // Nothing would go in: do not try again straight away.
+         // Some junk would not go in after every try: do not try again straight away.
          this.trashRetryAt = System.currentTimeMillis() + TRASH_RETRY_MS;
+         message(mc, "Put " + gone + " junk item" + (gone == 1 ? "" : "s") + " in /trash, but " + left + " would not go in after "
+            + TrashRounds.MAX_TRIES + " tries. Trying again in 5 min.");
       }
       this.trashState = 0;
       this.trashSource = -1;

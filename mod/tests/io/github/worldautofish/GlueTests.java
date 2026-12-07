@@ -65,7 +65,21 @@ public class GlueTests {
    static void version() throws Exception {
       JsonObject mod = JsonParser.parseString(Files.readString(src().resolve("fabric.mod.json"))).getAsJsonObject();
       check("version: fabric.mod.json and the version the link reports agree", mod.get("version").getAsString(), ModVersion.VERSION);
-      check("version: 1.16.5", ModVersion.VERSION, "1.16.5");
+      check("version: 1.16.6", ModVersion.VERSION, "1.16.6");
+      // /trash rounds: done again while junk is left after a try (a click lost to lag), at most 4 tries.
+      TrashRounds rounds = new TrashRounds();
+      rounds.start(20);
+      rounds.tried();
+      check("trash: junk left after a try -> /trash again", rounds.again(3), true);
+      check("trash: no junk left -> done", rounds.again(0), false);
+      rounds.tried();
+      rounds.tried();
+      check("trash: 3 tries, junk left -> /trash again", rounds.again(1), true);
+      rounds.tried();
+      check("trash: 4 tries -> gives up", rounds.again(1), false);
+      check("trash: junk gone counted from the start of the round", rounds.gone(1), 19);
+      rounds.start(5);
+      check("trash: a new round starts its tries again", rounds.tries(), 0);
    }
 
    // ---------------------------------------------------------------- Status
