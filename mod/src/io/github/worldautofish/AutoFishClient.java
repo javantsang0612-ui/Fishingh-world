@@ -148,6 +148,12 @@ public final class AutoFishClient implements ClientModInitializer {
    private static final int MAX_DEPOSIT_FAILURES = 6;
    /** Ticks to wait for one of the vendor's menus to open (20 ticks = 1 s). */
    private static final int MENU_WAIT_TICKS = 100;
+   /** No menu this long (ticks) after clicking Captain Pinkfin: click him again (the server sometimes ignores a click). */
+   private static final int RECLICK_TICKS = 5;
+   /** Clicks on Captain Pinkfin before it gives up (about 5 seconds of quick clicking). */
+   private static final int MAX_OPEN_CLICKS = 16;
+   /** Times the selling menu may close by itself and be opened again on one trip. */
+   private static final int MAX_MENU_REOPENS = 3;
    private KeyMapping toggle;
    private KeyMapping sellKey;
    private KeyMapping mineToggle;
@@ -337,6 +343,7 @@ public final class AutoFishClient implements ClientModInitializer {
    private int saleRounds;
    private int menuWait;
    private int openAttempts;
+   private int menuReopens;
    private boolean settling;
    private Screen vendorRootScreen;
    private String vendorRootPage;
@@ -2336,6 +2343,7 @@ public final class AutoFishClient implements ClientModInitializer {
       this.saleRounds = 0;
       this.pathLegs = 0;
       this.openAttempts = 0;
+      this.menuReopens = 0;
       this.reeledBobber = null;
       this.splashedBobber = null;
       this.vendorRootScreen = null;
@@ -2446,7 +2454,7 @@ public final class AutoFishClient implements ClientModInitializer {
          this.delay--;
          return;
       }
-      if (++this.openAttempts > 3) {
+      if (++this.openAttempts > MAX_OPEN_CLICKS) {
          this.stop(mc, Pinkfin.NAME + " did not open the menu. Selling stopped.");
          return;
       }
@@ -2474,8 +2482,15 @@ public final class AutoFishClient implements ClientModInitializer {
    }
 
    private void checkVendorMenu(Minecraft mc) {
+      if (mc.gui.screen() == null && MENU_WAIT_TICKS - this.menuWait >= RECLICK_TICKS && this.openAttempts < MAX_OPEN_CLICKS
+         && this.vendorPresent() && this.inReach(this.vendor)) {
+         // No menu yet: the click was ignored (it happens). Click him again straight away.
+         this.phase = AutoFishClient.Phase.FACE_VENDOR;
+         this.delay = 0;
+         return;
+      }
       if (--this.menuWait <= 0) {
-         if (mc.gui.screen() == null && this.openAttempts < 3) {
+         if (mc.gui.screen() == null && this.openAttempts < MAX_OPEN_CLICKS) {
             this.phase = AutoFishClient.Phase.FACE_VENDOR;
             this.delay = Human.reaction(10, 20);
          } else {
@@ -2699,7 +2714,8 @@ public final class AutoFishClient implements ClientModInitializer {
          return true;
       }
       this.menuClosedTicks = 0;
-      if (this.openAttempts < 3 && this.vendorPresent()) {
+      if (++this.menuReopens <= MAX_MENU_REOPENS && this.vendorPresent()) {
+         this.openAttempts = 0;
          this.phase = AutoFishClient.Phase.FACE_VENDOR;
          this.delay = Human.reaction(8, 16);
          message(mc, "The selling menu closed. Opening it again.");
