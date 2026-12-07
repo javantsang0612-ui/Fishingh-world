@@ -65,7 +65,7 @@ public class GlueTests {
    static void version() throws Exception {
       JsonObject mod = JsonParser.parseString(Files.readString(src().resolve("fabric.mod.json"))).getAsJsonObject();
       check("version: fabric.mod.json and the version the link reports agree", mod.get("version").getAsString(), ModVersion.VERSION);
-      check("version: 1.16.9", ModVersion.VERSION, "1.16.9");
+      check("version: 1.16.10", ModVersion.VERSION, "1.16.10");
       // /trash rounds: always done twice, so junk that lag put back after the first goes in on the second.
       TrashRounds rounds = new TrashRounds();
       rounds.start(20);
@@ -842,6 +842,6 @@ public class GlueTests {
       }
       check("lang: every translation key the code uses is in en_us.json", missing, List.of());
       check("lang: keys found in the code", used.size() > 40, true);
-      check("defaults: screenshots every 20 minutes", CloudSettings.DEFAULTS.screenshotIntervalSec() + " " + CloudSettings.DEFAULTS.autoScreenshots(), "1200 true");
+      check("defaults: screenshots every 5 minutes", CloudSettings.DEFAULTS.screenshotIntervalSec() + " " + CloudSettings.DEFAULTS.autoScreenshots(), "300 true");
    }
 }

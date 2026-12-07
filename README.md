@@ -2,7 +2,7 @@
 
 A client-side Fabric mod for Minecraft 26.2 that fishes on its own on the Pink Prison server and
 sells to Captain Pinkfin, plus an optional online dashboard: a small backend with a database and a
-website where you can watch the game live, control the mod remotely, track earnings over time,
+website where you can check on the game (a screenshot every 5 minutes), control the mod remotely, track earnings over time,
 see screenshots, and read and send chat.
 
 The online part is optional. With no pairing the mod works exactly as before, fully offline.
@@ -52,8 +52,8 @@ The online part is optional. With no pairing the mod works exactly as before, fu
   Figures are labelled *earnings*, not profit: the mod cannot see what you spend.
 - **Session History**: every fishing session with duration, earnings, rates, fish and why it ended.
   Sessions cut short by a crash or a disconnect are kept. Sortable, filterable, exportable.
-- **Screenshots**: automatic every 20 minutes by default (1, 5, 10, 15, 20, 30, 60 minutes or any
-  custom value). Only the game's own picture is captured, never the desktop. Kept 7 days by
+- **Screenshots**: automatic every 5 minutes by default (1, 5, 10, 15, 20, 30, 60 minutes or any
+  custom value). Only the game's own picture is captured, never the desktop. Kept 2 days by
   default, then deleted.
 - **Live Chat**: what the game sees in chat, with its colours, searchable. You can send chat lines
   and server commands that are on your allowed list.
@@ -185,10 +185,10 @@ Render). Migrations run by themselves at start-up; your data stays.
 ## Costs
 
 What one person fishing around the clock needs: one small always-on web service and a small
-database. The mod sends a state update every few seconds and the database grows by roughly
+database. The mod sends a state update once a minute and the database grows by roughly
 **5–20 MB a month** for statistics, chat and activity (chat is kept 7 days, activity 90 days,
-both changeable). Screenshots are the biggest item: one every 20 minutes is 72 a day; at
-roughly 100–300 KB each and 7 days' retention that is about **50–150 MB** held at any time.
+both changeable). Screenshots are the biggest item: one every 5 minutes is 288 a day; at
+roughly 100–300 KB each and 2 days' retention that is about **60–170 MB** held at any time.
 A shorter interval or longer retention scales this linearly. Above a few hundred MB, put
 screenshots in S3-compatible storage (`SCREENSHOT_STORAGE=s3`; Cloudflare R2 has 10 GB free).
 

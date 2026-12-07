@@ -21,7 +21,7 @@ public record CloudSettings(
    public static final int MIN_INTERVAL_SEC = 60;
    public static final int MAX_INTERVAL_SEC = 86_400;
    /** What holds before the backend has sent anything: screenshots every 20 minutes, chat forwarded, the scoreboard as the source. */
-   public static final CloudSettings DEFAULTS = new CloudSettings(BigDecimal.ZERO, true, 1200, true, SOURCE_SCOREBOARD, "", "");
+   public static final CloudSettings DEFAULTS = new CloudSettings(BigDecimal.ZERO, true, 300, true, SOURCE_SCOREBOARD, "", "");
    private static final int MAX_LABEL = 64;
 
    /** Reads a settings object leniently: a field that is missing or wrong keeps its default. Null gives the defaults. */

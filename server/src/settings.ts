@@ -75,8 +75,8 @@ export function defaultSettings(): StoredSettings {
   return {
     tokenRate: '0',
     autoScreenshots: true,
-    screenshotIntervalSec: 1200,
-    screenshotRetentionDays: 7,
+    screenshotIntervalSec: 300,
+    screenshotRetentionDays: 2,
     chatRetentionDays: 7,
     activityRetentionDays: 90,
     forwardChat: true,

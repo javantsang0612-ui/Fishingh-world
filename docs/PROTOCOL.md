@@ -136,7 +136,7 @@ an event that fails three times on its own is dropped, so one bad event cannot b
       "totals": {"money": "981234567890", "tokens": "5123456", "fish": 99123, "sold": 20112,
                  "sessions": 37, "fishingSec": 412345},
       "lastCatchAt": <ms or null>,
-      "screenshots": {"auto": true, "intervalSec": 1200, "lastAt": <ms or null>},
+      "screenshots": {"auto": true, "intervalSec": 300, "lastAt": <ms or null>},
       "scoreboard": {                   // what the tracker reads, for the settings page
         "title": "PINK PRISON", "lines": ["Money Made: $15.84M", "Tokens: 248.5K"],
         "moneyLine": "Money Made: $15.84M", "tokenLine": "Tokens: 248.5K",
@@ -194,7 +194,7 @@ was lost."). An `executing` command with no final status after 5 minutes fails (
 | `return_to_spot` | – | cancels what it is doing and walks back to the fishing spot | fishing again |
 | `screenshot` | – | takes and uploads a screenshot now | uploaded; message carries the screenshot id |
 | `reset_session` | – | resets the session statistics (lifetime totals stay) | done |
-| `set_auto_screenshots` | `{"enabled":true,"intervalSec":1200}` | switches automatic screenshots | done |
+| `set_auto_screenshots` | `{"enabled":true,"intervalSec":300}` | switches automatic screenshots | done |
 | `chat` | `{"text":"hello"}` | sends a chat message through the client's chat system | sent |
 | `command` | `{"text":"fishing"}` (no leading slash) | sends a server command through the client | sent |
 
@@ -208,7 +208,7 @@ The mod itself allows at most one chat or command per second (burst of 3).
     {
       "tokenRate": "1000",              // money per token, a decimal string; for the in-game HUD
       "autoScreenshots": true,
-      "screenshotIntervalSec": 1200,    // 60 … 86400
+      "screenshotIntervalSec": 300,     // 60 … 86400
       "forwardChat": true,              // send chat lines to the backend
       "earningsSource": "scoreboard",  // "scoreboard" | "chat"
       "moneyLabel": "",                 // text the money line of the scoreboard contains; "" = find it automatically

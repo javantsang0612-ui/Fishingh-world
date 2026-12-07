@@ -80,9 +80,9 @@ public final class CloudLink {
    /** The socket is given up after this long without receiving anything. */
    public static final long RECEIVE_TIMEOUT_MS = 30_000L;
    /** The state goes out when it changed, at most once in {@link #STATE_MIN_MS}, and at least every {@link #STATE_MAX_MS}. */
-   public static final long STATE_MIN_MS = 1_000L;
+   public static final long STATE_MIN_MS = 60_000L;
    /** An unchanged state is sent again after this long. */
-   public static final long STATE_MAX_MS = 5_000L;
+   public static final long STATE_MAX_MS = 60_000L;
    /** Close codes of the backend: the token is unknown or revoked; the same device connected elsewhere. */
    public static final int CLOSE_REVOKED = 4401;
    /** Close code: the same device connected again elsewhere. */

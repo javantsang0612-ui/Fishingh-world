@@ -162,7 +162,7 @@ describe('the device socket', () => {
     assert.deepEqual(welcome.settings, {
       tokenRate: '0',
       autoScreenshots: true,
-      screenshotIntervalSec: 1200,
+      screenshotIntervalSec: 300,
       forwardChat: true,
       earningsSource: 'scoreboard',
       moneyLabel: '',

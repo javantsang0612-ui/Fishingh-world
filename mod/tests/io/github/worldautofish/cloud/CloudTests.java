@@ -335,6 +335,14 @@ public class CloudTests {
       }
    }
 
+   /** Feeds the same reading twice with the scoreboard line it came from. */
+   static void readLines(ProfitTracker tracker, String money, String line) {
+      for (int i = 0; i < 2; i++) {
+         clock += 1000L;
+         tracker.reading(clock, new BigDecimal(money), null, line, null);
+      }
+   }
+
    static ProfitTracker fresh(String name, Heard heard) throws IOException {
       clock = T0;
       ProfitTracker tracker = ProfitTracker.open(dir("tracker").resolve(name + ".json"), clock);
@@ -474,6 +482,30 @@ public class CloudTests {
       clock += 1000L;
       t.reading(clock, new BigDecimal("950000"), null);
       check("tracker: the second identical reading counts", plain(t.totals().money()), "950000");
+
+      // Another scoreboard line (the whole balance where fish are sold) is not counted as earned.
+      heard = new Heard();
+      t = fresh("otherLine", heard);
+      t.startSession(clock);
+      readLines(t, "800000", "Money made: $800K");
+      readLines(t, "850000", "Money made: $850K");
+      check("tracker: money made counts", plain(t.totals().money()), "50000");
+      readLines(t, "500000000000000", "Balance: $500T");
+      check("tracker: switching to the balance line adds nothing", plain(t.totals().money()), "50000");
+      check("tracker: and says the line changed", heard.count("source_changed"), 1L);
+      readLines(t, "500000002000000", "Balance: $500.000002T");
+      check("tracker: a sale seen on the balance line counts", plain(t.totals().money()), "2050000");
+      clock += 1000L;
+      t.islandChanged(clock);
+      readLines(t, "852000", "Money made: $852K");
+      check("tracker: back to money made adds nothing (not the whole balance)", plain(t.totals().money()), "2050000");
+      readLines(t, "900000", "Money made: $900K");
+      check("tracker: and counts on from there", plain(t.totals().money()) + " " + plain(t.session(clock).money()), "2098000 2098000");
+      check("tracker: no reset invented on the way back", heard.count("scoreboard_reset"), 0L);
+      check("tracker: line words leave the number out", ProfitTracker.lineWords("§6Money Made: §a$1.25M"), "money made");
+      check("tracker: line words with a word suffix", ProfitTracker.lineWords("Balance 3 trillion"), "balance");
+      check("tracker: the same line with another number has the same words",
+         ProfitTracker.lineWords("Money made: 12Qa").equals(ProfitTracker.lineWords("Money made: $900")), true);
 
       heard = new Heard();
       t = fresh("startingBalance", heard);
@@ -997,10 +1029,10 @@ public class CloudTests {
       }
       yes("backoff: 1 s doubling to 60 s, 25 % jitter either way", backoffOk);
       check("backoff: stays capped for ever", CloudLink.backoffMillis(1000, 0.5), 60000L);
-      check("protocol timings", CloudLink.STABLE_MS + " " + CloudLink.PING_IDLE_MS + " " + CloudLink.RECEIVE_TIMEOUT_MS + " " + CloudLink.STATE_MIN_MS + " " + CloudLink.STATE_MAX_MS, "30000 10000 30000 1000 5000");
+      check("protocol timings", CloudLink.STABLE_MS + " " + CloudLink.PING_IDLE_MS + " " + CloudLink.RECEIVE_TIMEOUT_MS + " " + CloudLink.STATE_MIN_MS + " " + CloudLink.STATE_MAX_MS, "30000 10000 30000 60000 60000");
       CloudLink.Timing defaults = new CloudLink.Timing();
       check("the link uses the protocol timings by default", defaults.backoffBaseMs + " " + defaults.backoffCapMs + " " + defaults.stableMs + " " + defaults.pingIdleMs + " " + defaults.receiveTimeoutMs + " " + defaults.stateMinMs + " " + defaults.stateMaxMs,
-         "1000 60000 30000 10000 30000 1000 5000");
+         "1000 60000 30000 10000 30000 60000 60000");
 
       // Pictures.
       int w = 2560;

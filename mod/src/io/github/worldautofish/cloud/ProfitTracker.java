@@ -33,6 +33,11 @@ import java.util.function.Consumer;
  * <li>Any other lower value could be spending or anything else: nothing is added, the new value
  * becomes the starting point, and an "ambiguous_reading" activity goes out with both values.</li>
  * <li>A missing value changes nothing.</li>
+ * <li>When the value comes from a different scoreboard line than before (say "Balance" instead
+ * of "Money made", as some islands or the spot where fish are sold show), it is a different
+ * amount: it only sets a new starting point, nothing is added, and a "source_changed" activity
+ * goes out. Without this, the jump from one line to the other was taken for earnings (the
+ * whole balance at once).</li>
  * </ul>
  * The lifetime totals count everything the scoreboard gained while the tracker was fed, with or
  * without an open session; the session figures count what was gained while the session was open.
@@ -207,6 +212,8 @@ public final class ProfitTracker {
       BigDecimal dropTo;
       /** The island change that already confirmed a reset of this amount. */
       long usedIslandChangeAt = NEVER;
+      /** The words of the scoreboard line the value comes from (numbers left out); null when not known. */
+      String line;
 
       Meter(String name) {
          this.name = name;
@@ -388,15 +395,53 @@ public final class ProfitTracker {
     * (the line is missing or shows no number); null changes nothing.
     */
    public synchronized void reading(long now, BigDecimal money, BigDecimal tokens) {
-      this.watch(now);
-      boolean count = CloudSettings.SOURCE_SCOREBOARD.equals(this.source);
-      this.feed(this.money, now, money, count);
-      this.feed(this.tokens, now, tokens, count);
+      this.reading(now, money, tokens, null, null);
    }
 
-   private void feed(Meter meter, long now, BigDecimal raw, boolean count) {
+   /**
+    * A reading of the scoreboard with the lines the values come from ({@code moneyLine} and
+    * {@code tokenLine}, null when not known): a value from another line than before is not
+    * compared with the one before it.
+    */
+   public synchronized void reading(long now, BigDecimal money, BigDecimal tokens, String moneyLine, String tokenLine) {
+      this.watch(now);
+      boolean count = CloudSettings.SOURCE_SCOREBOARD.equals(this.source);
+      this.feed(this.money, now, money, moneyLine, count);
+      this.feed(this.tokens, now, tokens, tokenLine, count);
+   }
+
+   private static final java.util.regex.Pattern NUMBER = java.util.regex.Pattern.compile(
+      "[-+]?\\d[\\d.,]*(?:[a-z]{1,2}(?![a-z])|\\s*(?:thousand|million|billion|trillion|quadrillion|quintillion)\\b)?");
+
+   /** The words of a scoreboard line, without its numbers and their suffixes ("Money made: $1.2M" gives "money made"). */
+   static String lineWords(String line) {
+      if (line == null) {
+         return null;
+      }
+      String text = NUMBER.matcher(Amounts.clean(line).toLowerCase(java.util.Locale.ROOT)).replaceAll(" ");
+      text = text.replaceAll("[^\\p{L}]+", " ").strip();
+      return text.isEmpty() ? null : text;
+   }
+
+   private void feed(Meter meter, long now, BigDecimal raw, String line, boolean count) {
       if (raw == null || raw.signum() < 0) {
          return;
+      }
+      String words = lineWords(line);
+      if (words != null && !words.equals(meter.line)) {
+         if (meter.line != null && meter.last != null) {
+            // Another line of the scoreboard: another amount. Start again from it, adding nothing.
+            JsonObject extra = new JsonObject();
+            extra.addProperty("what", meter.name);
+            extra.addProperty("fromLine", meter.line);
+            extra.addProperty("toLine", words);
+            String text = "The scoreboard's " + meter.name + " now comes from another line (\"" + words + "\" instead of \"" + meter.line
+               + "\"). Counting starts again from it; the difference between the two is not counted.";
+            Activity activity = new Activity("source_changed", "info", text, extra, now);
+            this.emit(listener -> listener.activity(activity));
+         }
+         meter.line = words;
+         meter.startOver();
       }
       BigDecimal value = Amounts.normal(raw);
       if (meter.candidate == null || meter.candidate.compareTo(value) != 0) {

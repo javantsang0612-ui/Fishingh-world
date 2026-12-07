@@ -531,7 +531,7 @@ public final class CloudBridge {
          CloudSettings settings = this.link.settings();
          this.board = readSidebar(mc, settings.moneyLabel(), settings.tokenLabel());
          if (this.board != null) {
-            this.tracker.reading(now, this.board.money(), this.board.tokens());
+            this.tracker.reading(now, this.board.money(), this.board.tokens(), this.board.moneyLine(), this.board.tokenLine());
          }
       } else {
          this.game = CloudState.Game.outside(phase, retrying, this.paused, detail, this.lastMessage, this.lastMessageAt, this.error);
