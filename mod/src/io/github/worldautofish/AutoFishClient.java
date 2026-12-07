@@ -2090,162 +2090,170 @@ public final class AutoFishClient implements ClientModInitializer {
          this.delay--;
          return;
       }
-      switch (this.crateState) {
-         case -1 -> {
-            // Reeling in the line that was out when the crate appeared.
-            if (hook == null) {
-               this.crateState = 0;
-               this.crateWait = 0;
-               this.delay = Human.reaction(2, 5);
-            } else if (++this.crateWait > 40) {
-               this.finishCrate(mc, "Crate skipped: the bobber would not come back.", 20 * 30);
-            }
-         }
-         case 0 -> {
-            if (chains == null) {
-               // The counter is gone for the moment: no cast until it is back (crateDone ends the event if it stays gone).
-               return;
-            }
-            if (this.waterFishing && this.eyeInWater(mc)) {
-               // Swimming up (see shouldSwimUp): from under water the cast would not fly.
-               if (++this.crateWait > 200) {
-                  this.finishCrate(mc, "Could not get above the water to cast at the crate.", 20 * 30);
-               }
-               return;
-            }
-            Crate.Target target = Crate.find(mc.level, this.player, this.lastBobberPosition, this.crateWatcher, this.crateSignalAt, now,
-               Crate.chainLabel(mc.level, this.player));
-            if (target == null) {
-               if (++this.crateFindTries > 60) {
-                  this.reportCrate(mc, null, "crate not found");
-                  this.finishCrate(mc, "Could not find the crate, fishing normally. Details: config/world-autofish-crate-debug.txt", 20 * 30);
-               }
-               return;
-            }
-            this.crateFindTries = 0;
-            this.crateTarget = target;
-            this.crateShotBlock = null;
-            Crate.Aim aim = null;
-            if (target.crate() != null) {
-               // A crate built of blocks: cast at its bars or chains, else at the crate itself, with
-               // a throw that was followed through the air and seen to run into it.
-               Vec3 feet = this.player.position();
-               Crate.Flight flight = Crate.flight(mc.level, this.player, feet, this.player.getEyeHeight());
-               Crate.Parts world = Crate.parts(mc.level, java.util.Set.of());
-               Crate.Shot shot = Crate.shot(target.crate(), feet, this.player.getEyeHeight(), flight, this.crateMissed, world);
-               if (shot == null && !this.crateMissed.isEmpty()) {
-                  // Every part was tried: start over with all of them.
-                  this.crateMissed.clear();
-                  shot = Crate.shot(target.crate(), feet, this.player.getEyeHeight(), flight, this.crateMissed, world);
-               }
-               if (shot != null) {
-                  aim = shot.aim();
-                  this.crateShotBlock = shot.block();
-               }
-            }
-            if (aim == null) {
-               Vec3 point = target.crate() != null ? Crate.nearestTop(mc.level, this.player, target.box()) : target.point().subtract(this.crateBias);
-               aim = Crate.aim(this.player.position(), this.player.getEyeHeight(), point, Crate.clear(mc.level, this.player, target.box()));
-            }
-            if (!this.crateReported) {
-               this.crateReported = true;
-               this.reportCrate(mc, target, aim == null ? "out of reach" : "aiming");
-               if (aim != null) {
-                  // Say what is being cast at, so a wrong target shows at once.
-                  message(mc, target.crate() == null ? "Casting at the crate (" + target.what() + ")."
-                     : this.crateShotBlock == null ? "Casting at the top of the crate."
-                     : target.crate().bars().contains(this.crateShotBlock) ? "Casting at the crate's iron bars." : "Casting at the crate itself.");
-               }
-            }
-            if (aim == null) {
-               this.finishCrate(mc, "The crate is out of casting range from here.", 20 * 30);
-               return;
-            }
-            this.crateAim = aim;
-            this.crateState = 1;
-            this.crateWait = 0;
-         }
-         case 1 -> {
-            if (!Human.turnTo(this.look, this.crateAim.yaw(), this.crateAim.pitch()) || chains == null) {
-               return;
-            }
-            if (this.waterFishing && this.eyeInWater(mc)) {
-               // Bobbing at the surface: cast once the eye is above the water again.
-               if (++this.crateWait > 200) {
-                  this.finishCrate(mc, "Could not get above the water to cast at the crate.", 20 * 30);
-               }
-               return;
-            }
-            this.useRod(mc, hand);
-            this.crateCasts++;
-            this.crateState = 2;
-            this.crateWait = 0;
-         }
-         case 2 -> {
-            // The cast is in the air: reel in once it hooks the crate or comes down.
-            if (hook == null) {
-               if (++this.crateWait > 20) {
+      // Steps that need no wait run on in the same tick: bobber back -> aim -> cast.
+      for (int pass = 0; pass < 3; pass++) {
+         int before = this.crateState;
+         switch (this.crateState) {
+            case -1 -> {
+               // Reeling in the line that was out when the crate appeared.
+               if (hook == null) {
                   this.crateState = 0;
                   this.crateWait = 0;
+               } else if (++this.crateWait > 40) {
+                  this.finishCrate(mc, "Crate skipped: the bobber would not come back.", 20 * 30);
                }
-               return;
             }
-            this.crateWait++;
-            boolean hooked = hook.getHookedIn() != null;
-            boolean landed = hook.level().getFluidState(hook.blockPosition()).is(FluidTags.WATER) || hook.onGround()
-               || this.crateWait > 4 && hook.getDeltaMovement().lengthSqr() < 1.0E-3;
-            if (hooked || landed || this.crateWait > 50) {
-               if (hooked) {
-                  this.crateHooked++;
-               } else if (this.crateShotBlock != null && this.crateTarget != null && this.crateTarget.crate() != null) {
-                  // Came to rest away from the crate: aim at another part of it next time.
-                  if (!this.crateTarget.crate().touches(hook.position())) {
-                     this.crateMissed.add(this.crateShotBlock);
+            case 0 -> {
+               if (chains == null) {
+                  // The counter is gone for the moment: no cast until it is back (crateDone ends the event if it stays gone).
+                  return;
+               }
+               if (this.waterFishing && this.eyeInWater(mc)) {
+                  // Swimming up (see shouldSwimUp): from under water the cast would not fly.
+                  if (++this.crateWait > 200) {
+                     this.finishCrate(mc, "Could not get above the water to cast at the crate.", 20 * 30);
                   }
-               } else if (this.crateTarget != null && this.crateTarget.entity() == null && this.crateTarget.box() == null) {
-                  // Learn from where it came down, so the next cast lands closer.
-                  Vec3 miss = hook.position().subtract(this.crateTarget.point());
-                  Vec3 bias = this.crateBias.add(miss.x * 0.7, 0.0, miss.z * 0.7);
-                  this.crateBias = bias.length() > 3.0 ? bias.normalize().scale(3.0) : bias;
+                  return;
                }
-               this.crateState = 3;
+               Crate.Target target = Crate.find(mc.level, this.player, this.lastBobberPosition, this.crateWatcher, this.crateSignalAt, now,
+                  Crate.chainLabel(mc.level, this.player));
+               if (target == null) {
+                  if (++this.crateFindTries > 60) {
+                     this.reportCrate(mc, null, "crate not found");
+                     this.finishCrate(mc, "Could not find the crate, fishing normally. Details: config/world-autofish-crate-debug.txt", 20 * 30);
+                  }
+                  return;
+               }
+               this.crateFindTries = 0;
+               this.crateTarget = target;
+               this.crateShotBlock = null;
+               Crate.Aim aim = null;
+               if (target.crate() != null) {
+                  // A crate built of blocks: cast at its bars or chains, else at the crate itself, with
+                  // a throw that was followed through the air and seen to run into it.
+                  Vec3 feet = this.player.position();
+                  Crate.Flight flight = Crate.flight(mc.level, this.player, feet, this.player.getEyeHeight());
+                  Crate.Parts world = Crate.parts(mc.level, java.util.Set.of());
+                  Crate.Shot shot = Crate.shot(target.crate(), feet, this.player.getEyeHeight(), flight, this.crateMissed, world);
+                  if (shot == null && !this.crateMissed.isEmpty()) {
+                     // Every part was tried: start over with all of them.
+                     this.crateMissed.clear();
+                     shot = Crate.shot(target.crate(), feet, this.player.getEyeHeight(), flight, this.crateMissed, world);
+                  }
+                  if (shot != null) {
+                     aim = shot.aim();
+                     this.crateShotBlock = shot.block();
+                  }
+               }
+               if (aim == null) {
+                  Vec3 point = target.crate() != null ? Crate.nearestTop(mc.level, this.player, target.box()) : target.point().subtract(this.crateBias);
+                  aim = Crate.aim(this.player.position(), this.player.getEyeHeight(), point, Crate.clear(mc.level, this.player, target.box()));
+               }
+               if (!this.crateReported) {
+                  this.crateReported = true;
+                  this.reportCrate(mc, target, aim == null ? "out of reach" : "aiming");
+                  if (aim != null) {
+                     // Say what is being cast at, so a wrong target shows at once.
+                     message(mc, target.crate() == null ? "Casting at the crate (" + target.what() + ")."
+                        : this.crateShotBlock == null ? "Casting at the top of the crate."
+                        : target.crate().bars().contains(this.crateShotBlock) ? "Casting at the crate's iron bars." : "Casting at the crate itself.");
+                  }
+               }
+               if (aim == null) {
+                  this.finishCrate(mc, "The crate is out of casting range from here.", 20 * 30);
+                  return;
+               }
+               this.crateAim = aim;
+               this.crateState = 1;
                this.crateWait = 0;
-               this.delay = hooked ? Human.reaction(1, 3) : Human.reaction(2, 5);
             }
-         }
-         case 3 -> {
-            if (hook != null && this.crateWait == 0) {
+            case 1 -> {
+               if (!Human.turnTo(this.look, this.crateAim.yaw(), this.crateAim.pitch()) || chains == null) {
+                  return;
+               }
+               if (this.waterFishing && this.eyeInWater(mc)) {
+                  // Bobbing at the surface: cast once the eye is above the water again.
+                  if (++this.crateWait > 200) {
+                     this.finishCrate(mc, "Could not get above the water to cast at the crate.", 20 * 30);
+                  }
+                  return;
+               }
                this.useRod(mc, hand);
-               this.reeledBobber = hook;
-               this.crateWait = 1;
-            } else if (hook == null) {
-               this.crateState = 0;
+               this.crateCasts++;
+               this.crateState = 2;
                this.crateWait = 0;
-               this.delay = Human.reaction(3, 6);
-            } else if (++this.crateWait > 40) {
-               this.finishCrate(mc, "Crate skipped: the bobber would not come back.", 20 * 30);
             }
-         }
-         case 9 -> {
-            // Over: reel in, turn back to the fishing water and carry on.
-            if (hook != null) {
-               if (this.crateWait++ == 0) {
+            case 2 -> {
+               // The cast is in the air: reel in once it hooks the crate or comes down.
+               if (hook == null) {
+                  if (++this.crateWait > 20) {
+                     this.crateState = 0;
+                     this.crateWait = 0;
+                  }
+                  return;
+               }
+               this.crateWait++;
+               boolean hooked = hook.getHookedIn() != null;
+               boolean landed = hook.level().getFluidState(hook.blockPosition()).is(FluidTags.WATER) || hook.onGround()
+                  || this.crateWait > 4 && hook.getDeltaMovement().lengthSqr() < 1.0E-3;
+               if (hooked || landed || this.crateWait > 50) {
+                  if (hooked) {
+                     this.crateHooked++;
+                  } else if (this.crateShotBlock != null && this.crateTarget != null && this.crateTarget.crate() != null) {
+                     // Came to rest away from the crate: aim at another part of it next time.
+                     if (!this.crateTarget.crate().touches(hook.position())) {
+                        this.crateMissed.add(this.crateShotBlock);
+                     }
+                  } else if (this.crateTarget != null && this.crateTarget.entity() == null && this.crateTarget.box() == null) {
+                     // Learn from where it came down, so the next cast lands closer.
+                     Vec3 miss = hook.position().subtract(this.crateTarget.point());
+                     Vec3 bias = this.crateBias.add(miss.x * 0.7, 0.0, miss.z * 0.7);
+                     this.crateBias = bias.length() > 3.0 ? bias.normalize().scale(3.0) : bias;
+                  }
+                  // Reel in at once, in this same tick: no wait after a hit (or a miss).
                   this.useRod(mc, hand);
                   this.reeledBobber = hook;
-               } else if (this.crateWait > 40) {
-                  this.stop(mc, "The bobber would not come back after the crate. Reel in and press F8.");
+                  this.crateState = 3;
+                  this.crateWait = 1;
                }
-               return;
             }
-            if (Human.turnTo(this.look, this.crateReturnYaw, this.crateReturnPitch)) {
-               this.phase = AutoFishClient.Phase.FISH;
-               this.reeledBobber = null;
-               this.splashedBobber = null;
-               this.delay = Human.reaction(8, 14);
-               this.dryTicks = 0;
+            case 3 -> {
+               if (hook != null && this.crateWait == 0) {
+                  this.useRod(mc, hand);
+                  this.reeledBobber = hook;
+                  this.crateWait = 1;
+               } else if (hook == null) {
+                  // Bobber back: aim and cast again straight away.
+                  this.crateState = 0;
+                  this.crateWait = 0;
+               } else if (++this.crateWait > 40) {
+                  this.finishCrate(mc, "Crate skipped: the bobber would not come back.", 20 * 30);
+               }
             }
+            case 9 -> {
+               // Over: reel in, turn back to the fishing water and carry on.
+               if (hook != null) {
+                  if (this.crateWait++ == 0) {
+                     this.useRod(mc, hand);
+                     this.reeledBobber = hook;
+                  } else if (this.crateWait > 40) {
+                     this.stop(mc, "The bobber would not come back after the crate. Reel in and press F8.");
+                  }
+                  return;
+               }
+               if (Human.turnTo(this.look, this.crateReturnYaw, this.crateReturnPitch)) {
+                  this.phase = AutoFishClient.Phase.FISH;
+                  this.reeledBobber = null;
+                  this.splashedBobber = null;
+                  this.delay = Human.reaction(8, 14);
+                  this.dryTicks = 0;
+               }
+            }
+            default -> this.crateState = 0;
          }
-         default -> this.crateState = 0;
+         if (this.delay > 0 || this.crateState == before || this.crateState != 0 && this.crateState != 1) {
+            break;
+         }
       }
    }
 
