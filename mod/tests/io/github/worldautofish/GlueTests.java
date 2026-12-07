@@ -65,7 +65,7 @@ public class GlueTests {
    static void version() throws Exception {
       JsonObject mod = JsonParser.parseString(Files.readString(src().resolve("fabric.mod.json"))).getAsJsonObject();
       check("version: fabric.mod.json and the version the link reports agree", mod.get("version").getAsString(), ModVersion.VERSION);
-      check("version: 1.16.11", ModVersion.VERSION, "1.16.11");
+      check("version: 1.16.12", ModVersion.VERSION, "1.16.12");
       // /trash rounds: always done twice, so junk that lag put back after the first goes in on the second.
       TrashRounds rounds = new TrashRounds();
       rounds.start(20);

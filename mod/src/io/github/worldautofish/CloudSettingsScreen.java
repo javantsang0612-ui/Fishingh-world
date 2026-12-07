@@ -50,6 +50,7 @@ final class CloudSettingsScreen extends Screen {
          this.addRenderableWidget(autoReplyButton(left, y + 40, w));
          this.addScheduleRow(left, y + 64, w);
          this.addRenderableWidget(breaksButton(left, y + 88, w));
+         this.addRenderableWidget(powerSaverButton(left, y + 112, w));
          this.addRenderableWidget(Button.builder(CommonComponents.GUI_DONE, b -> this.onClose()).bounds(left, this.height - 30, w, 20).build());
          return;
       }
@@ -114,7 +115,9 @@ final class CloudSettingsScreen extends Screen {
       this.addScheduleRow(left, y, w);
       y += 24;
       this.addRenderableWidget(breaksButton(left, y, half));
-      this.addRenderableWidget(Button.builder(CommonComponents.GUI_DONE, b -> this.onClose()).bounds(left + half + 4, y, half, 20).build());
+      this.addRenderableWidget(powerSaverButton(left + half + 4, y, half));
+      y += 24;
+      this.addRenderableWidget(Button.builder(CommonComponents.GUI_DONE, b -> this.onClose()).bounds(left, y, w, 20).build());
       this.refresh();
    }
 
@@ -148,6 +151,18 @@ final class CloudSettingsScreen extends Screen {
          RunSchedule.toggleBreaks();
          b.setMessage(breaksLabel());
       }).bounds(left, y, w, 20).build();
+   }
+
+   /** The power saver switch (lowest video settings while the routine runs). */
+   private static Button powerSaverButton(int left, int y, int w) {
+      return Button.builder(powerSaverLabel(), b -> {
+         PowerSaver.setEnabled(!PowerSaver.enabled());
+         b.setMessage(powerSaverLabel());
+      }).bounds(left, y, w, 20).build();
+   }
+
+   private static Component powerSaverLabel() {
+      return Component.translatable(PowerSaver.enabled() ? "world_autofish.powersaver.on" : "world_autofish.powersaver.off");
    }
 
    private static Component breaksLabel() {
@@ -264,7 +279,7 @@ final class CloudSettingsScreen extends Screen {
          graphics.text(this.font, this.font.plainSubstrByWidth(paired, w), left, 146, 0xFFAAAAAA);
       }
       if (this.notice != null) {
-         graphics.textWithWordWrap(this.font, Component.literal(this.notice), left, this.bridge == null ? 164 : 256, w, this.noticeBad ? 0xFFFF5555 : 0xFF55FF55);
+         graphics.textWithWordWrap(this.font, Component.literal(this.notice), left, this.bridge == null ? 188 : 280, w, this.noticeBad ? 0xFFFF5555 : 0xFF55FF55);
       }
    }
 

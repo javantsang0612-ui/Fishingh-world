@@ -397,12 +397,15 @@ public final class AutoFishClient implements ClientModInitializer {
          CloudBridge.tick(mc);
          SESSION.sendAutoReply(mc);
          SESSION.checkSchedule(mc);
+         PowerSaver.tick(mc, SESSION.autoReplyActive(), text -> message(mc, text));
       });
       ControlPanel.start(FabricLoader.getInstance().getConfigDir());
       CloudBridge.init(FabricLoader.getInstance().getConfigDir(), SESSION.new CloudAccess(), category);
       ClientLifecycleEvents.CLIENT_STOPPING.register(CloudBridge::shutdown);
+      ClientLifecycleEvents.CLIENT_STOPPING.register(PowerSaver::shutdown);
       AutoReply.load(FabricLoader.getInstance().getConfigDir());
       RunSchedule.load(FabricLoader.getInstance().getConfigDir());
+      PowerSaver.load(FabricLoader.getInstance().getConfigDir());
       ClientReceiveMessageEvents.CHAT.register((text, signed, sender, type, time) -> {
          ControlPanel.log("chat", text.getString());
          CloudBridge.onPlayerChat(text, sender == null ? null : sender.name());
