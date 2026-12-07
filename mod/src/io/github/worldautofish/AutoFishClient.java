@@ -1457,8 +1457,8 @@ public final class AutoFishClient implements ClientModInitializer {
    private final TrashRounds trashRounds = new TrashRounds();
    /** This try already looked the inventory over a second time before closing the menu. */
    private boolean trashRescanned;
-   /** After /trash got nothing out for a good while, wait this long before the next round. */
-   private static final long TRASH_STUCK_RETRY_MS = TimeUnit.MINUTES.toMillis(2);
+   /** After junk is still left from both /trash tries, wait this long before the next round. */
+   private static final long TRASH_STUCK_RETRY_MS = TimeUnit.MINUTES.toMillis(1);
 
    /** An item in the player's inventory (main 36 slots) that is junk: what the mod used to throw out. */
    private boolean isTrash(Slot slot) {
@@ -1506,10 +1506,9 @@ public final class AutoFishClient implements ClientModInitializer {
     * /trash opens a menu; every junk item goes in with a shift-click, and closing the menu deletes
     * them. Nothing is ever thrown on the ground or into the water. Then, once the server has had
     * time to answer, the inventory is checked again: a click the server dropped (lag) leaves junk
-    * behind, and then /trash is done again, until no junk is left (see {@link TrashRounds}). Inside
+    * behind, so /trash is always done twice in a row (see {@link TrashRounds}). Inside
     * each try, before the menu is closed, the inventory is looked over once more after a short wait,
-    * and junk the server put back is clicked in again. Only once no junk is left does it go back
-    * to fishing, or to selling.
+    * and junk the server put back is clicked in again. Then back to fishing, or to selling.
     */
    private void useTrash(Minecraft mc) {
       AbstractContainerScreen<?> screen = this.vendorScreen(mc);
@@ -1612,15 +1611,15 @@ public final class AutoFishClient implements ClientModInitializer {
                return;
             }
             int left = this.junkCount();
-            if (this.trashRounds.again(left)) {
-               message(mc, left + " junk item" + (left == 1 ? " is" : "s are") + " still in the inventory (lag?). /trash again.");
+            if (this.trashRounds.again()) {
+               // The second /trash, for anything lag left behind.
                this.trashState = 1;
                this.trashMoved = 0;
                this.trashSource = -1;
                this.trashSkipped.clear();
                this.trashRescanned = false;
                this.trashTicks = 0;
-               this.delay = Human.reaction(6, 12) + this.trashRounds.waitTicks();
+               this.delay = Human.reaction(6, 12);
             } else {
                this.finishTrash(mc, left);
             }
@@ -1653,10 +1652,10 @@ public final class AutoFishClient implements ClientModInitializer {
       if (left == 0) {
          message(mc, "Put " + gone + " junk item" + (gone == 1 ? "" : "s") + " in /trash. Only good fish left.");
       } else {
-         // Nothing has gone in for a good while: fish (and sell) meanwhile, then try again.
+         // Still some left after both tries: fish (and sell) meanwhile, then try again.
          this.trashRetryAt = System.currentTimeMillis() + TRASH_STUCK_RETRY_MS;
          message(mc, "Put " + gone + " junk item" + (gone == 1 ? "" : "s") + " in /trash, but " + left
-            + " would not go in for 45 s. Trying again in 2 min.");
+            + " would not go in after 2 tries. Trying again in 1 min.");
       }
       this.trashState = 0;
       this.trashSource = -1;

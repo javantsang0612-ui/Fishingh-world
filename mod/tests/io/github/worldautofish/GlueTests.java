@@ -65,31 +65,17 @@ public class GlueTests {
    static void version() throws Exception {
       JsonObject mod = JsonParser.parseString(Files.readString(src().resolve("fabric.mod.json"))).getAsJsonObject();
       check("version: fabric.mod.json and the version the link reports agree", mod.get("version").getAsString(), ModVersion.VERSION);
-      check("version: 1.16.7", ModVersion.VERSION, "1.16.7");
-      // /trash rounds: done again until no junk is left (a click lost to lag), no set number of tries.
+      check("version: 1.16.8", ModVersion.VERSION, "1.16.8");
+      // /trash rounds: always done twice, so junk that lag put back after the first goes in on the second.
       TrashRounds rounds = new TrashRounds();
-      rounds.start(40);
-      boolean going = true;
-      for (int left = 39; left >= 1; left--) {
-         rounds.tried();
-         going &= rounds.again(left);
-      }
-      check("trash: keeps going while each try gets some junk out (39 tries)", going, true);
-      check("trash: no wait after a try that got junk out", rounds.waitTicks(), 0);
-      check("trash: no junk left -> done", rounds.again(0), false);
-      check("trash: junk gone counted from the start of the round", rounds.gone(1), 39);
+      rounds.start(20);
+      rounds.tried();
+      check("trash: after the first try -> /trash again", rounds.again(), true);
+      rounds.tried();
+      check("trash: after the second try -> done", rounds.again(), false);
+      check("trash: junk gone counted from the start of the round", rounds.gone(1), 19);
       rounds.start(5);
-      check("trash: a new round starts its tries again", rounds.tries(), 0);
-      int stuckTries = 0;
-      while (rounds.again(5)) {
-         stuckTries++;
-      }
-      check("trash: tries that get nothing out wait longer each time", rounds.waitTicks() >= 20, true);
-      check("trash: leaves it for later only after 8 tries in a row got nothing out", stuckTries, TrashRounds.STUCK_TRIES - 1);
-      rounds.start(5);
-      rounds.again(5);
-      rounds.again(5);
-      check("trash: a try that gets junk out ends the waiting", rounds.again(4) && rounds.waitTicks() == 0, true);
+      check("trash: a new round starts its tries again", rounds.tries() == 0 && rounds.again(), true);
    }
 
    // ---------------------------------------------------------------- Status
